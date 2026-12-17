@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 1170" width="1100" height="1170" font-family="Segoe UI, -apple-system, Helvetica, Arial, sans-serif">
+<defs><marker id="h0f172a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0f172a"/></marker><marker id="h94a3b8" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#94a3b8"/></marker><marker id="h0d9488" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0d9488"/></marker><marker id="h2563eb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2563eb"/></marker><marker id="hd97706" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#d97706"/></marker><marker id="h16a34a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#16a34a"/></marker><marker id="hdc2626" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#dc2626"/></marker></defs>
+<rect width="1100" height="1170" fill="#ffffff"/>
+<rect x="40.0" y="14.0" width="1045.0" height="132.0" rx="14" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.2"/>
+<text x="56" y="80.0" font-size="13" text-anchor="middle" transform="rotate(-90 56 80.0)"><tspan font-weight="800" fill="#64748b" letter-spacing="1.5">INPUT</tspan></text>
+<rect x="270.0" y="32.0" width="400.0" height="96.0" rx="10" fill="#fff" stroke="#0f172a" stroke-width="1.8"/>
+<text x="470.0" y="65.0" font-size="16" font-weight="700" fill="#0f172a" text-anchor="middle">Drone video</text>
+<text x="470.0" y="86.0" font-size="13" font-weight="400" fill="#64748b" text-anchor="middle">1920 x 1080 frames (Google Earth Studio)</text>
+<text x="470.0" y="105.0" font-size="13" font-weight="400" fill="#64748b" text-anchor="middle">telemetry: altitude · heading · tilt · FOV</text>
+<rect x="532.0" y="50.0" width="76.0" height="20.0" rx="10" fill="#dc2626" stroke="#dc2626" stroke-width="1"/>
+<text x="570.0" y="64.5" font-size="11.5" font-weight="800" fill="#fff" text-anchor="middle">NO GPS</text>
+<rect x="740.0" y="32.0" width="320.0" height="96.0" rx="10" fill="#fff" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="900.0" y="55.0" font-size="16" font-weight="700" fill="#0f172a" text-anchor="middle">Reference map</text>
+<text x="900.0" y="76.0" font-size="13" font-weight="400" fill="#64748b" text-anchor="middle">prepared once, before the flight</text>
+<text x="900.0" y="95.0" font-size="13" font-weight="400" fill="#64748b" text-anchor="middle">satellite map → 256 chunks</text>
+<text x="900.0" y="114.0" font-size="13" font-weight="400" fill="#64748b" text-anchor="middle">DINOv2 + SuperPoint features cached</text>
+<path d="M470.0,146.0 L470.0,188.0" fill="none" stroke="#0f172a" stroke-width="2" stroke-linejoin="round" marker-end="url(#h0f172a)"/>
+<g transform="translate(0,170)">
+<rect x="260.0" y="20.0" width="420.0" height="60.0" rx="30" fill="#f8fafc" stroke="#0f172a" stroke-width="1.5"/>
+<text x="470.0" y="45.0" font-size="16" font-weight="700" fill="#0f172a" text-anchor="middle">Next camera frame</text>
+<text x="470.0" y="66.0" font-size="13" font-weight="400" fill="#64748b" text-anchor="middle">with its altitude, heading, tilt and FOV</text>
+<path d="M470.0,80.0 L470.0,116.0" fill="none" stroke="#94a3b8" stroke-width="2" stroke-linejoin="round" marker-end="url(#h94a3b8)"/>
+<rect x="260.0" y="118.0" width="420.0" height="64.0" rx="10" fill="#fff" stroke="#cbd5e1" stroke-width="1.5"/>
+<circle cx="280.0" cy="138.0" r="11" fill="#0f172a"/>
+<text x="280.0" y="142.5" font-size="12.5" font-weight="700" fill="#fff" text-anchor="middle">1</text>
+<text x="470.0" y="145.0" font-size="16" font-weight="700" fill="#0f172a" text-anchor="middle">Align the frame to the map</text>
+<text x="470.0" y="166.0" font-size="13" font-weight="400" fill="#64748b" text-anchor="middle">rotate to north · scale to 0.45 m/px · remove tilt</text>
+<path d="M470.0,182.0 L470.0,206.0" fill="none" stroke="#94a3b8" stroke-width="2" stroke-linejoin="round"/>
+<path d="M185.0,206.0 L640.0,206.0" fill="none" stroke="#94a3b8" stroke-width="2" stroke-linejoin="round"/>
+<rect x="40.0" y="222.0" width="290.0" height="560.0" rx="14" fill="#f0fdfa" stroke="#99f6e4" stroke-width="1.2"/>
+<text x="56" y="502.0" font-size="13" text-anchor="middle" transform="rotate(-90 56 502.0)"><tspan font-weight="800" fill="#115e59" letter-spacing="1.5">VISUAL ODOMETRY</tspan><tspan font-weight="400" fill="#115e59" dx="10">· every frame</tspan></text>
+<rect x="350.0" y="222.0" width="570.0" height="560.0" rx="14" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1.2"/>
+<text x="366" y="502.0" font-size="13" text-anchor="middle" transform="rotate(-90 366 502.0)"><tspan font-weight="800" fill="#1e40af" letter-spacing="1.5">MAP MATCHING</tspan><tspan font-weight="400" fill="#1e40af" dx="10">· every 5th frame</tspan></text>
+<path d="M185.0,206.0 L185.0,382.0" fill="none" stroke="#0d9488" stroke-width="2" stroke-linejoin="round" marker-end="url(#h0d9488)"/>
+<rect x="70.0" y="382.0" width="230.0" height="96.0" rx="10" fill="#fff" stroke="#0d9488" stroke-width="1.5"/>
+<circle cx="90.0" cy="402.0" r="11" fill="#0d9488"/>
+<text x="90.0" y="406.5" font-size="12.5" font-weight="700" fill="#fff" text-anchor="middle">5</text>
+<text x="185.0" y="415.0" font-size="16" font-weight="700" fill="#0f172a" text-anchor="middle">KLT optical flow</text>
+<text x="185.0" y="436.0" font-size="13" font-weight="400" fill="#64748b" text-anchor="middle">motion since the last frame</text>
+<text x="185.0" y="455.0" font-size="13" font-weight="400" fill="#64748b" text-anchor="middle">fast, but drifts</text>
+<text x="194.0" y="640.0" font-size="12.5" font-weight="600" fill="#115e59" text-anchor="start">relative motion</text>
+<path d="M185.0,478.0 L185.0,844.0 L198.0,844.0" fill="none" stroke="#0d9488" stroke-width="2" stroke-linejoin="round" marker-end="url(#h0d9488)"/>
+<path d="M640.0,206.0 L640.0,282.0" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#h2563eb)"/>
+<polygon points="640,282 760,330 640,378 520,330" fill="#fffbeb" stroke="#d97706" stroke-width="1.8"/>
+<text x="640.0" y="335.0" font-size="15" font-weight="700" fill="#0f172a" text-anchor="middle">Position known?</text>
+<path d="M520.0,330.0 L500.0,330.0 L500.0,394.0" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#h2563eb)"/>
+<text x="506.0" y="322.0" font-size="12.5" font-weight="800" fill="#dc2626" text-anchor="end">NO</text>
+<path d="M760.0,330.0 L780.0,330.0 L780.0,394.0" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#h2563eb)"/>
+<text x="774.0" y="322.0" font-size="12.5" font-weight="800" fill="#16a34a" text-anchor="start">YES</text>
+<rect x="385.0" y="395.0" width="230.0" height="70.0" rx="10" fill="#fff" stroke="#2563eb" stroke-width="1.5"/>
+<circle cx="405.0" cy="415.0" r="11" fill="#2563eb"/>
+<text x="405.0" y="419.5" font-size="12.5" font-weight="700" fill="#fff" text-anchor="middle">2</text>
+<text x="500.0" y="425.0" font-size="16" font-weight="700" fill="#0f172a" text-anchor="middle">Global search</text>
+<text x="500.0" y="446.0" font-size="13" font-weight="400" fill="#64748b" text-anchor="middle">DINOv2: 256 → 10 chunks</text>
+<rect x="665.0" y="395.0" width="230.0" height="70.0" rx="10" fill="#fff" stroke="#2563eb" stroke-width="1.5"/>
+<circle cx="685.0" cy="415.0" r="11" fill="#2563eb"/>
+<text x="685.0" y="419.5" font-size="12.5" font-weight="700" fill="#fff" text-anchor="middle">2</text>
+<text x="780.0" y="425.0" font-size="16" font-weight="700" fill="#0f172a" text-anchor="middle">Tracking</text>
+<text x="780.0" y="446.0" font-size="13" font-weight="400" fill="#64748b" text-anchor="middle">last chunk + 8 neighbours</text>
+<path d="M500.0,465.0 L500.0,494.0 L780.0,494.0 L780.0,465.0" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round"/>
+<path d="M640.0,494.0 L640.0,518.0" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#h2563eb)"/>
+<rect x="475.0" y="519.0" width="330.0" height="66.0" rx="10" fill="#fff" stroke="#2563eb" stroke-width="2.2"/>
+<circle cx="495.0" cy="539.0" r="11" fill="#2563eb"/>
+<text x="495.0" y="543.5" font-size="12.5" font-weight="700" fill="#fff" text-anchor="middle">3</text>
+<text x="640.0" y="547.0" font-size="16" font-weight="700" fill="#0f172a" text-anchor="middle">SuperPoint + LightGlue</text>
+<text x="640.0" y="568.0" font-size="13" font-weight="400" fill="#64748b" text-anchor="middle">match every candidate, keep the best</text>
+<path d="M640.0,585.0 L640.0,608.0" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#h2563eb)"/>
+<polygon points="640,608 740,650 640,692 540,650" fill="#fffbeb" stroke="#d97706" stroke-width="1.8"/>
+<text x="640.0" y="650.0" font-size="15" font-weight="700" fill="#0f172a" text-anchor="middle">30+ inliers?</text>
+<text x="640.0" y="668.0" font-size="12" font-weight="400" fill="#64748b" text-anchor="middle">MAGSAC++</text>
+<path d="M740.0,650.0 L774.0,650.0" fill="none" stroke="#dc2626" stroke-width="2" stroke-linejoin="round" marker-end="url(#hdc2626)"/>
+<text x="758.0" y="642.0" font-size="12.5" font-weight="800" fill="#dc2626" text-anchor="middle">NO</text>
+<rect x="775.0" y="615.0" width="140.0" height="70.0" rx="10" fill="#fef2f2" stroke="#dc2626" stroke-width="1.5"/>
+<text x="845.0" y="635.0" font-size="16" font-weight="700" fill="#dc2626" text-anchor="middle">Rejected</text>
+<text x="845.0" y="656.0" font-size="13" font-weight="400" fill="#64748b" text-anchor="middle">keep odometry</text>
+<text x="845.0" y="675.0" font-size="13" font-weight="400" fill="#64748b" text-anchor="middle">3x → global search</text>
+<path d="M640.0,692.0 L640.0,714.0" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#h2563eb)"/>
+<text x="650.0" y="708.0" font-size="12.5" font-weight="800" fill="#16a34a" text-anchor="start">YES</text>
+<rect x="475.0" y="714.0" width="330.0" height="56.0" rx="10" fill="#fff" stroke="#2563eb" stroke-width="1.5"/>
+<circle cx="495.0" cy="734.0" r="11" fill="#2563eb"/>
+<text x="495.0" y="738.5" font-size="12.5" font-weight="700" fill="#fff" text-anchor="middle">4</text>
+<text x="640.0" y="737.0" font-size="16" font-weight="700" fill="#0f172a" text-anchor="middle">Absolute position</text>
+<text x="640.0" y="758.0" font-size="13" font-weight="400" fill="#64748b" text-anchor="middle">frame centre → UTM → lat/lon</text>
+<path d="M640.0,770.0 L640.0,810.0" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" marker-end="url(#h2563eb)"/>
+<text x="650.0" y="800.0" font-size="12.5" font-weight="600" fill="#1e40af" text-anchor="start">map fix</text>
+<rect x="200.0" y="812.0" width="540.0" height="64.0" rx="10" fill="#115e59" stroke="#115e59" stroke-width="1.5"/>
+<circle cx="220.0" cy="832.0" r="11" fill="#0d9488"/>
+<text x="220.0" y="836.5" font-size="12.5" font-weight="700" fill="#fff" text-anchor="middle">6</text>
+<text x="470.0" y="839.0" font-size="16" font-weight="700" fill="#fff" text-anchor="middle">EKF fusion</text>
+<text x="470.0" y="860.0" font-size="13" font-weight="400" fill="#ccfbf1" text-anchor="middle">predict with odometry, correct with every map fix</text>
+<path d="M470.0,876.0 L470.0,902.0" fill="none" stroke="#0f172a" stroke-width="2" stroke-linejoin="round" marker-end="url(#h0f172a)"/>
+<rect x="260.0" y="904.0" width="420.0" height="60.0" rx="30" fill="#f0fdf4" stroke="#16a34a" stroke-width="2"/>
+<text x="470.0" y="929.0" font-size="16" font-weight="700" fill="#0f172a" text-anchor="middle">Latitude / longitude</text>
+<text x="470.0" y="950.0" font-size="13" font-weight="400" fill="#64748b" text-anchor="middle">median error 1.4 – 3.1 m</text>
+<path d="M260.0,934.0 L18.0,934.0 L18.0,50.0 L256.0,50.0" fill="none" stroke="#94a3b8" stroke-width="1.6" stroke-dasharray="6 5" stroke-linejoin="round" marker-end="url(#h94a3b8)"/>
+<text x="12" y="490" font-size="12.5" font-weight="600" fill="#64748b" text-anchor="middle" transform="rotate(-90 12 490)">next frame</text>
+</g>
+<path d="M1010.0,128.0 L1010.0,722.0 L807.0,722.0" fill="none" stroke="#94a3b8" stroke-width="1.8" stroke-dasharray="6 4" stroke-linejoin="round" marker-end="url(#h94a3b8)"/>
+<text x="1020.0" y="570.0" font-size="12.5" font-weight="600" fill="#64748b" text-anchor="start" transform="rotate(90 1020 570)">map features</text>
+</svg>

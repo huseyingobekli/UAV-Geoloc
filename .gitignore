@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+
+# Büyük veri ve çıktılar repoya girmez
+data/reference/*
+data/sequences/*
+data/cache/*
+outputs/*
+!**/.gitkeep
+
+requirements.lock.txt
+
+# Yerel sanal ortam ve test önbelleği
+uavenv/
+.pytest_cache/

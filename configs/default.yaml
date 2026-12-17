@@ -1,0 +1,115 @@
+# Proje ayarları. Her aşamada ilgili bölüm doldurulup genişletilecek.
+
+project:
+  name: uav-geoloc
+  seed: 42
+
+area:                         # Test alanı: SAÜ Esentepe Kampüsü
+  name: sau_esentepe
+  # Örnek/referans nokta: SAÜ Kültür ve Kongre Merkezi (yaklaşık).
+  # 00_check_env (koordinat testi) ve 02_build_chunks (örnek chunk seçimi) kullanır.
+  center_lat: 40.7412
+  center_lon: 30.3294
+  crs_metric: "EPSG:32636"    # WGS 84 / UTM zone 36N (metre)
+  crs_geographic: "EPSG:4326" # WGS 84 enlem/boylam
+  # Kapsamlar (UTM 36N, metre): [xmin, xmax, ymin, ymax]
+  # Ana harita (sau_esentepe.tif): 7168 x 7168 px, 0,45 m/px -> 3,23 x 3,23 km
+  full_extent_utm: [273010, 276235.6, 4511734.4, 4514960]
+  # Geliştirme için kampüs kesiti (sau_esentepe_campus.tif): 4352 x 4352 px -> 1,96 x 1,96 km
+  # Not: Mevcut kampüs dosyası QGIS'ten ayrıca alındı; piksel ızgarası ana haritayla hizalı değil.
+  campus_extent_utm: [273750, 275708.4, 4512541.6, 4514500]
+
+paths:
+  reference_full: data/reference/sau_esentepe.tif         # QGIS'ten alınan 3,2 x 3,2 km ana harita
+  reference_map: data/reference/sau_esentepe_campus.tif   # Geliştirmede kullanılan kampüs haritası (QGIS'ten)
+  sequences_dir: data/sequences
+  cache_dir: data/cache
+  outputs_dir: outputs
+
+device: auto                  # auto | cuda | cpu
+
+# --- Aşama 2 (chunk'lar) ---
+chunking:
+  size_px: 512                # Deneyde: 256 / 512 / 1024
+  overlap: 0.5                # Komşu chunk'lar arası örtüşme oranı
+
+# --- Aşama 4 (girdi kaynakları) ---
+sources:
+  earth_studio:
+    # Earth Studio irtifası deniz seviyesine göre. Yerden yükseklik (AGL) = irtifa - zemin.
+    # Bu, gerçek drone'daki barometrik/lidar altimetrenin yerini tutar ("sensör" girdisi).
+    # 215 m: 03_match_frames.py'nin homografi ölçeğinden tahmin edildi (es_01, medyan).
+    ground_elevation_m: 215
+    # "Google Earth" atıf yazısı: bu kutudaki (oran: x0, y0, x1, y1) anahtar noktalar atılır
+    attribution_box: [0.85, 0.88, 1.0, 1.0]
+
+# --- Aşama 5 (ön işleme: yön / kuzeye hizalama) ---
+heading:
+  # compass: yön sensörden (pusula/IMU) gelir; kare bu açıyla kuzeye döndürülür.
+  #          Earth Studio'da pusula = camera.json'dan çözülen gerçek yön (+ --sim-yaw benzetimi).
+  # search : pusula yok; global aramada açılar taranır, takipte yön önceki homografiden alınır.
+  mode: compass
+  compass_noise_deg: 0        # benzetimde pusulaya eklenen gürültü (std, derece)
+  search_step_deg: 30         # search: denenecek açı aralığı (360/30 = 12 açı)
+  search_pairs: 30            # search: LightGlue'ya gönderilecek en iyi (açı, chunk) çifti sayısı
+
+# --- Aşama 5 (ön işleme: eğik kamera / perspektif düzeltme) ---
+rectify:
+  # Kare, gimbal eğimi + yön + irtifa + görüş açısıyla "tepeden bakış" zemin görüntüsüne çevrilir;
+  # konum, görüntü merkezi değil kameranın TAM ALTI olarak hesaplanır. Eğim 0 iken ölçekleme +
+  # döndürmeyle aynıdır. Odometri de zemine düzeltilmiş tuvallerde yapılır.
+  enabled: true
+  max_ray_deg: 70             # dikeyden bundan daha yatık ışınlar (ufka yakın, aşırı gerilmiş) atılır
+  max_range_m: 800            # kameranın altından bu uzaklıktan ötesi atılır
+  vo_canvas_px: 640           # odometri tuvali boyutu
+  vo_tilt_switch_deg: 10      # eğim bunun altındaysa odometri görüntü düzleminde (dik kamera KLT) yapılır
+  lever_sigma_frac: 0.12      # eğik karede harita konumu σ+= bu x (irtifa x tan eğim); D verisinden
+
+# --- Telemetrisiz kip (--no-telemetry ya da telemetrisi olmayan video) ---
+telemetry_free:
+  # Kare m/pikseli bilinmezken ilk eşlemede denenecek adaylar (geometrik dizi, ~1.5 kat aralık;
+  # SuperPoint+LightGlue ~±%30 ölçek farkını tolere eder). 20° dikey görüşte 0.03 m/px ~ 90 m,
+  # 0.22 m/px ~ 670 m; 50° görüşlü tipik drone kamerasında 0.03 ~ 35 m, 0.1 ~ 115 m yükseklik.
+  # (1080p kare)
+  gsd_candidates_m: [0.03, 0.045, 0.07, 0.1, 0.15, 0.22]
+  early_stop_inliers: 80      # bu kadar inlier'lı bir aday bulunursa tarama durur
+  scan_every: 5               # ölçek taraması başarısızsa ancak bu kadar kare sonra tekrarlanır (pahalı)
+  gsd_smoothing: 0.5          # yeni ölçek ölçümüyle (log uzayında) karışım: 0 = yalnız yeni ölçüm
+  max_scale_jump: 1.25        # tahminden bu kattan fazla sapan tek ölçek ölçümü reddedilir
+  rescan_after_fails: 6       # art arda bu kadar başarısız eşlemede ölçek "bilinmiyor" sayılır, yeniden taranır
+
+# --- Aşama 6 (kaba arama) ---
+retrieval:
+  method: dinov2              # dinov2 (global tanımlayıcı + top-K) | brute (tüm chunk'lara LightGlue)
+  model: dinov2_vits14
+  top_k: 10                   # LightGlue ile yeniden sıralanacak aday sayısı
+  tracking: true              # konum bulununca sadece son chunk + 8 komşusunda ara
+  max_lost: 3                 # art arda bu kadar zayıf kare -> global aramaya dön
+
+# --- Aşama 10-11 (görsel odometri + EKF) ---
+fusion:
+  enabled: true
+  match_every: 1              # harita eşlemesi her N karede bir (aradakiler yalnız odometri)
+  max_sigma_m: 8.0            # konum belirsizliği (1σ) bunu aşarsa beklemeden eşleme yapılır
+  map_sigma_m: 2.0            # 100 inlier'lı harita eşlemesinin konum σ'sı (inlier azaldıkça büyür)
+  map_yaw_sigma_deg: 3.0
+  compass_min_sigma_deg: 2.0  # pusula σ'sı = max(bu, compass_noise_deg)
+  vo_rel_sigma: 0.03          # odometrinin RASTGELE hatası (hareketin %3ü); sistematik ölçek/yön hatası EKF durumunda öğrenilir
+  vo_abs_sigma_m: 0.10
+  vo_yaw_sigma_deg: 0.3
+  vo_work_width: 640          # KLT çalışma genişliği (px)
+  max_rejects: 3              # art arda bu kadar harita ölçümü reddedilirse filtre yeniden başlar
+  init_max_sigma_m: 10.0      # filtre yalnızca eşleme σ'sı (inlier'dan) bundan küçük bir ölçümle başlatılır
+  init_max_tilt_deg: 45       # ... ve kamera eğimi bundan büyük değilse (ufka yakın karelerle başlanmaz)
+
+# --- Aşama 7 (ince eşleme) ---
+matching:
+  extractor: superpoint
+  max_keypoints: 1024
+  matcher: lightglue          # Karşılaştırma: superglue
+
+# --- Aşama 8 (geometrik doğrulama) ---
+verification:
+  method: USAC_MAGSAC         # Karşılaştırma: RANSAC
+  reproj_threshold_px: 5.0
+  min_inliers: 30

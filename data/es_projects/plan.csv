@@ -1,0 +1,11 @@
+﻿ad,aciklama,kare,rota_m,hiz_m_s,agl_m,egim_derece,yon_derece
+E01,"Dik, alçak (AGL 150 m), kuzey bölge batı->doğu",210,1214,173,150,0,0-0
+E02,"Dik, AGL 250 m, güney bölge doğu->batı",210,1317,188,250,0,0-0
+E03,"Dik, yüksek (AGL 400 m), güneybatı->kuzeydoğu çapraz",210,1770,253,400,0,0-0
+E04,"Dik, AGL 200 m, kuzey->güney kıvrımlı",210,1646,235,200,0,0-0
+E05,"Dik, AGL 250 m, yön 0°->270° döner, S rota",210,2064,295,250,0,0-270
+E06,"Dik, AGL 300 m, sabit yön 120°, kuzeybatı->güneydoğu",210,1736,248,300,0,120-120
+E07,"Dik, AGL 200 m, kamera uçuş yönüne bakar (gerçek drone gibi), zikzak",210,2182,312,200,0,38-148
+E08,"Eğik 20°, AGL 250 m, uçuş yönüne bakar, batı->doğu orta bölge",210,1061,152,250,20,86-108
+E09,"Eğik 30°, AGL 300 m, uçuş yönüne bakar, güney->kuzey",210,944,135,300,30,9-351
+E10,"Eğim 0°->40°->15°, AGL 200->300 m, uçuş yönüne bakar, doğu->batı",210,1205,172,200-250-280-300,0-15-25-40,247-270

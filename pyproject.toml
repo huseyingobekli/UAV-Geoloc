@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "uavgeo"
+version = "0.1.0"
+description = "GPS olmadan İHA görsel konumlandırma — SAÜ Esentepe Kampüsü"
+# Geliştirme ve test Python 3.12 ile yapılıyor (README); 3.10+ ile çalışması beklenir.
+requires-python = ">=3.10"
+# Kütüphane kodunun doğrudan kullandığı paketler. torch ve lightglue BİLEREK yok:
+# torch, CUDA'lı sürüm için pytorch.org komutuyla ayrıca kurulur (README adım 3);
+# lightglue ise requirements.txt'te commit'e sabitlenmiş olarak kurulur.
+dependencies = [
+    "numpy>=2.0",
+    "opencv-python>=4.8",
+    "rasterio>=1.4",
+    "pyproj>=3.6",
+    "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# `pip install -e .` yapılmamış olsa da testler uavgeo'yu bulabilsin
+pythonpath = ["src"]
+addopts = "-q"

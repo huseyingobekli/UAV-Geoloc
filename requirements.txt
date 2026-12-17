@@ -1,0 +1,16 @@
+# PyTorch BURADA YOK: README'deki adım 3'e göre pytorch.org komutuyla ayrıca kurulur
+# (Windows'ta CUDA'lı sürüm için bu şart).
+
+numpy>=2.0
+opencv-python>=4.8        # MAGSAC++ (cv2.USAC_MAGSAC) için >= 4.5 gerekli
+rasterio>=1.4             # GeoTIFF okuma/yazma (Windows wheel'i GDAL'ı içinde getirir)
+pyproj>=3.6               # CRS dönüşümleri (UTM 36N <-> enlem/boylam)
+pandas>=2.2
+pyyaml>=6.0
+matplotlib>=3.8
+folium>=0.17
+tqdm>=4.66
+pytest>=8.0
+
+# SuperPoint + LightGlue (ICCV 2023). Tekrarlanabilirlik için commit sabitlendi.
+lightglue @ git+https://github.com/cvg/LightGlue.git@5a650c444718caffc2669dc0094cde908f42dd73
