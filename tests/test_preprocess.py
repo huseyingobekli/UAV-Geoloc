@@ -63,3 +63,14 @@ def test_keypoint_filter_drops_rotation_corners():
 @pytest.mark.parametrize("a,b", [(190, -170), (-190, 170), (540, 180), (-180, 180), (0, 0)])
 def test_wrap_deg(a, b):
     assert wrap_deg(a) == pytest.approx(b)
+
+
+def test_boxes_mask_with_time_limits():
+    from uavgeo.preprocess import boxes_mask
+
+    boxes = [(0.8, 0.9, 1.0, 1.0), (0.0, 0.0, 0.5, 0.5)]
+    m = boxes_mask(100, 200, boxes, t_s=10.0, until_s=[None, 5])      # 2. kutu 5 s'den sonra kalkar
+    assert m[95, 190] == 0 and m[10, 10] == 1 and m.sum() == 100 * 200 - 10 * 40
+    m = boxes_mask(100, 200, boxes, t_s=2.0, until_s=[None, 5])
+    assert m[10, 10] == 0 and m[60, 120] == 1
+    assert boxes_mask(10, 10, None).all()

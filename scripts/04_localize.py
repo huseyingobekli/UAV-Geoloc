@@ -29,6 +29,9 @@ kareyi ψ kadar döndürmekle aynıdır. Böylece yeni render almadan yön dayan
     python scripts/04_localize.py --sim-yaw sweep --heading search   # uçuş boyunca 360° dönüş, pusulasız
     python scripts/04_localize.py --seq videos/video1 --sample-fps 10   # video (+ telemetri .json)
     python scripts/04_localize.py --seq C --match-every 5 --live        # canlı izleme penceresi (sunum)
+    python scripts/04_localize.py --seq C --realtime    # gerçek zamanlı: video akar, işlem en güncel kareyi alır
+    python scripts/04_localize.py --config configs/sakarya.yaml --seq videos/sakarya/adapazari --record out.mp4
+        # telemetrisiz YouTube videosu: zaman aralığı, örnekleme ve yazı/filigran maskesi meta.yaml'dan
 
 Çıktılar:
     outputs/<sekans>_localize[_<etiket>]/results.csv
@@ -46,14 +49,15 @@ from pathlib import Path
 
 import numpy as np
 
-from uavgeo.config import load_config, project_path
+from uavgeo.config import load_config, load_sequence_meta, project_path
 from uavgeo.fusion import PoseEKF, map_fix_sigma_m
 from uavgeo.geo import GeoReference
-from uavgeo.mapdb import db_name, load_chunks_sqlite, read_overview_rgb
+from uavgeo.geo.dem import GroundModel
+from uavgeo.mapdb import db_name, load_chunks_sqlite, read_region_rgb
 from uavgeo.mapdb.features import load_or_build_global, load_or_build_local
 from uavgeo.matching import SPLGMatcher
 from uavgeo.pipeline import Localizer
-from uavgeo.preprocess import attribution_mask, resize_mask, rotate_image, scale_to_map, wrap_deg
+from uavgeo.preprocess import attribution_mask, boxes_mask, resize_mask, rotate_image, scale_to_map, wrap_deg
 from uavgeo.preprocess.rectify import camera_matrix, camera_rotation, rectify
 from uavgeo.retrieval import DinoRetriever
 from uavgeo.sources import open_sequence
@@ -79,6 +83,8 @@ def main() -> int:
     ap.add_argument("--step", type=int, default=1)
     ap.add_argument("--sample-fps", type=float, default=None,
                     help="Video kaynaklarında örnekleme hızı (ör. 5: saniyede 5 kare işlenir)")
+    ap.add_argument("--start", type=float, default=None, help="Video: başlangıç zamanı (s; meta.yaml'dakini ezer)")
+    ap.add_argument("--end", type=float, default=None, help="Video: bitiş zamanı (s; meta.yaml'dakini ezer)")
     ap.add_argument("--method", choices=["dinov2", "brute"], default=None)
     ap.add_argument("--top-k", type=int, default=None)
     ap.add_argument("--no-tracking", action="store_true")
@@ -96,12 +102,23 @@ def main() -> int:
     ap.add_argument("--live", action="store_true",
                     help="Canlı izleme penceresi (sunum için). SPACE duraklat, F tam ekran, Q çık")
     ap.add_argument("--record", default=None, help="Canlı pencereyi bu .mp4 dosyasına da kaydet (--live ile)")
+    ap.add_argument("--init-latlon", default=None,
+                    help="Yaklaşık başlangıç konumu 'enlem,boylam' (kalkış noktası / GPS'in kesildiği son konum): "
+                         "global arama bu noktanın çevresiyle sınırlanır (meta.yaml: init_latlon)")
+    ap.add_argument("--init-radius", type=float, default=None,
+                    help="Başlangıç arama yarıçapı (m; varsayılan meta.yaml init_radius_m ya da 1000)")
+    ap.add_argument("--realtime", action="store_true",
+                    help="Gerçek zamanlı canlı kip: video kendi hızında akar (beklemez); konumlandırma her işin "
+                         "sonunda videonun O ANKİ karesini alır, arada kalan kareler atlanır (gerçek drone gibi)")
     args = ap.parse_args()
 
     cfg = load_config(args.config)
     rcfg, hcfg, fcfg, xcfg = cfg["retrieval"], cfg["heading"], cfg["fusion"], cfg["rectify"]
     tcfg = cfg["telemetry_free"]
-    seq = open_sequence(project_path(cfg["paths"]["sequences_dir"]) / args.seq, args.sample_fps)
+    seq = open_sequence(project_path(cfg["paths"]["sequences_dir"]) / args.seq, args.sample_fps,
+                        start_s=args.start, end_s=args.end)
+    smeta = load_sequence_meta(getattr(seq, "root", None))
+    is_video = hasattr(seq, "video_path")
     has_gt = seq[0].gt is not None
     no_tel = args.no_telemetry or not has_gt
     do_rectify = bool(xcfg["enabled"]) and not args.no_rectify and not no_tel
@@ -127,11 +144,17 @@ def main() -> int:
         "notel" if no_tel else "") if x)
     if args.sample_fps:
         tag = "_".join(x for x in (tag, f"fps{args.sample_fps:g}") if x)
+    if args.start is not None or args.end is not None:
+        tag = "_".join(x for x in (tag, f"t{args.start or 0:g}-{args.end if args.end is not None else 'son'}") if x)
     seq_name = Path(args.seq).name
     out_dir = project_path(cfg["paths"]["outputs_dir"]) / (f"{seq_name}_localize" + (f"_{tag}" if tag else ""))
     out_dir.mkdir(parents=True, exist_ok=True)
 
     georef = GeoReference.from_raster(raster_path)
+    # Zemin yüksekliği: meta.yaml sabiti, DEM (kare başına, lazer altimetre benzetimi) ya da alan sabiti
+    xmin_, ymin_, xmax_, ymax_ = georef.bounds
+    (la0, la1), (lo0, lo1) = (sorted(v) for v in zip(georef.map_to_latlon(xmin_, ymin_), georef.map_to_latlon(xmax_, ymax_)))
+    ground = GroundModel(cfg, seq, (la0, lo0, la1, lo1))
     name = db_name(cfg["chunking"]["size_px"], cfg["chunking"]["overlap"])
     db_path = cache_dir / f"{name}.sqlite"
     if not db_path.exists():
@@ -141,9 +164,19 @@ def main() -> int:
     if no_tel:
         print("Telemetri: YOK -> ölçek (m/piksel) ilk eşlemede taranır, sonra homografi + odometriyle izlenir; "
               "yön taranır; kamera dik varsayılır." + ("" if has_gt else " Gerçek konum yok: yalnızca görsel değerlendirme."))
-    if getattr(seq, "step", 1) > 1 or hasattr(seq, "video_path"):
-        print(f"Video    : {seq.video_path.name} | {seq.source_fps:g} fps -> {seq.frame_rate:g} fps örnekleme "
-              f"(her {seq.step}. kare) | {len(seq)} kare")
+    if is_video:
+        print(f"Video    : {seq.video_path.name} | {seq.width}x{seq.height} | {seq.source_fps:g} fps -> "
+              f"{seq.frame_rate:g} fps örnekleme (her {seq.step}. kare) | {seq.start_s:.1f}-{seq.end_s:.1f} s | "
+              f"{len(seq)} kare")
+    mask_boxes = smeta.get("mask_boxes")
+    if mask_boxes:
+        print(f"Maske    : meta.yaml'dan {len(mask_boxes)} kutu (yazı/filigran)")
+    roi = smeta.get("roi")
+    if roi:
+        print(f"Bölge    : karenin yalnız {roi} oranlı kısmı kullanılır (meta.yaml roi)")
+    # Ölçek adayları 1920 px genişlik içindir: aynı irtifada daha dar karede piksel başına daha çok metre düşer
+    # (kırpma bölgesi kare genişliğini değiştirmez: m/piksel aynı kalır)
+    gsd_cands = [float(g) * 1920.0 / seq.width for g in tcfg["gsd_candidates_m"]]
     idxs = ([int(i) for i in args.frames.split(",")] if args.frames
             else list(range(0, len(seq), args.step)))
 
@@ -160,13 +193,24 @@ def main() -> int:
         G = load_or_build_global(cache_dir / f"{name}_{rcfg['model']}.pt", raster_path, chunks,
                                  retriever, {**base_tag, "model": rcfg["model"], "max_side": retriever.max_side})
     max_lost = int(rcfg["max_lost"])
+    init_ll = args.init_latlon or smeta.get("init_latlon")
+    if isinstance(init_ll, str):
+        init_ll = [float(x) for x in init_ll.split(",")]
+    init_r = float(args.init_radius or smeta.get("init_radius_m") or 1000.0)
     loc = Localizer(matcher, chunks, local_feats, retriever, G,
                     top_k=args.top_k or int(rcfg["top_k"]),
                     tracking=bool(rcfg["tracking"]) and not args.no_tracking,
                     max_lost=max_lost, method=cfg["verification"]["method"],
                     threshold_px=float(cfg["verification"]["reproj_threshold_px"]),
                     min_inliers=int(cfg["verification"]["min_inliers"]),
-                    search_step_deg=float(hcfg["search_step_deg"]), search_pairs=int(hcfg["search_pairs"]))
+                    search_step_deg=float(hcfg["search_step_deg"]), search_pairs=int(hcfg["search_pairs"]),
+                    track_early_stop=rcfg.get("track_early_stop"))
+    init_en = None
+    if init_ll:
+        init_en = georef.latlon_to_map(float(init_ll[0]), float(init_ll[1]))
+        n_in = loc.set_search_region(*init_en, init_r)
+        print(f"Başlangıç: yaklaşık {init_ll[0]:.5f}, {init_ll[1]:.5f} ± {init_r:.0f} m -> global arama "
+              f"{n_in}/{len(chunks)} chunk ile sınırlı (konum bulununca EKF konumu çevresinde)")
     vo = KLTOdometry(work_width=int(fcfg["vo_work_width"]))
     gvo = GroundOdometry(canvas_px=int(xcfg["vo_canvas_px"]), max_ray_deg=float(xcfg["max_ray_deg"]),
                          max_range_m=float(xcfg["max_range_m"]))
@@ -179,6 +223,8 @@ def main() -> int:
         d = int(math.ceil(math.hypot(seq.width, seq.height)))
         sim_canvas = (d, d)
 
+    if not no_tel:
+        print(f"Zemin    : {ground.describe()}")
     print(f"Önbellek : {len(local_feats)} chunk hazır ({time.perf_counter() - t0:.1f} s)")
     print(f"Ayarlar  : arama={method} top-K={loc.top_k} | takip={'açık' if loc.tracking else 'kapalı'} | "
           f"yön={heading_mode}" + (f" (gürültü {noise:g}°)" if heading_mode == "compass" and noise else "")
@@ -195,25 +241,62 @@ def main() -> int:
         return min(chunks, key=lambda c: (c.center_e - e) ** 2 + (c.center_n - n) ** 2).id
 
     live = None
+    if args.realtime:
+        args.live = True
     if args.live or args.record:
         from uavgeo.viz.live import LiveView
         gt_track = (np.array([georef.latlon_to_map(seq[i].gt.lat, seq[i].gt.lon) for i in idxs], dtype=float)
                     if has_gt else None)
-        live = LiveView(read_overview_rgb(raster_path, 1), georef, chunks,
+        live = LiveView(raster_path, georef, chunks,
                         f"uav-geoloc | {seq_name}", gt_track, args.record,
-                        record_fps=min(15.0, getattr(seq, "frame_rate", 10) or 10))
+                        record_fps=min(15.0, getattr(seq, "frame_rate", 10) or 10), realtime=args.realtime)
+        if args.realtime:
+            # Görüntü için ayrı okuyucu: videonun TÜM kareleri (akıcı oynatma); işleme ise örneklenmiş dizi
+            if is_video:
+                from uavgeo.sources import VideoSequence
+
+                dseq = VideoSequence(seq.video_path, None, start_s=seq.start_s, end_s=seq.end_s)
+                d_rate, duration = dseq.source_fps, seq.end_s - seq.start_s
+            else:
+                dseq, d_rate = seq, float(seq.frame_rate or 30.0)
+                duration = len(seq) / d_rate
+            live.start_realtime(lambda t: dseq.read_rgb(min(len(dseq) - 1, int(t * d_rate))), duration,
+                                t_offset=seq.start_s if is_video else 0.0, display_fps=20.0)
+
+    def schedule():
+        """İşlenecek kareler. Gerçek zamanlı kipte: videonun o anki karesi (işlem videodan hızlıysa
+        sıradaki kare zamanı gelene kadar beklenir); yavaşsa aradaki kareler atlanır."""
+        if not args.realtime:
+            yield from enumerate(idxs)
+            return
+        rate = float(seq.frame_rate or 30.0)
+        k, prev = 0, -1
+        while not live.quit:
+            j = min(len(seq) - 1, int(live.clock() * rate))
+            if j <= prev:
+                if prev >= len(seq) - 1:
+                    return
+                time.sleep(0.01)
+                continue
+            yield k, j
+            k, prev = k + 1, j
 
     rows, map_fail_streak, used_prev, tilt_prev = [], 0, None, None
+    overlay_recs = []                # doğrulama görseli için: (kare, chunk, H, kullanılan m/px, inlier)
     gsd_est = None                   # telemetrisiz kipte kare m/pikseli (görüntüden tahmin)
     last_scan = None                 # son ölçek taramasının yapıldığı kare (sırası)
-    for k, i in enumerate(idxs):
+    for k, i in schedule():
         fr = seq[i]
         t1 = time.perf_counter()
         fix_en, footprint, live_chunk = None, None, None
 
         # 1) Ön işleme: atıf maskesi -> (benzetim döndürmesi)
         img = seq.read_rgb(i)
-        valid = attribution_mask(*img.shape[:2], es_cfg["attribution_box"])
+        t_s = seq.time_s(i) if is_video else None
+        valid = (boxes_mask(*img.shape[:2], mask_boxes, t_s, smeta.get("mask_until_s")) if mask_boxes
+                 else attribution_mask(*img.shape[:2], es_cfg["attribution_box"]))
+        if roi:
+            img, valid = crop_roi(img, roi), crop_roi(valid, roi)
         sim = sim_yaw_for(args.sim_yaw, i, len(seq))
         if sim_canvas:
             img, valid, _ = rotate_image(img, sim, valid, out_size=sim_canvas)  # sahne görüntüde +ψ döner
@@ -222,7 +305,7 @@ def main() -> int:
             agl, tilt_s, fov = float("nan"), 0.0, None      # bilinmiyor: kamera dik varsayılır
             gsd = gsd_est                                   # görüntüden tahmin edilen m/piksel (ilk başta None)
         else:
-            agl = fr.gt.altitude_m - float(es_cfg["ground_elevation_m"])
+            agl = fr.gt.altitude_m - ground.at(fr.gt.lat, fr.gt.lon)
             gsd = seq.gsd_at_agl(agl, i)
             tilt_s, fov = fr.gt.tilt_deg, fr.gt.fov_vertical_deg
         compass = (yaw + (rng.normal(0, noise) if noise else 0.0)) if heading_mode == "compass" else None
@@ -278,6 +361,10 @@ def main() -> int:
                    gt_lat=fr.gt.lat if has_gt else "", gt_lon=fr.gt.lon if has_gt else "", pred_lat="", pred_lon="",
                    tilt=round(tilt, 1), agl=round(agl, 1) if np.isfinite(agl) else "",
                    gsd_used="" if gsd is None else round(gsd, 4), ms=0.0)
+        if is_video:
+            row["t_s"] = round(t_s, 2)
+        elif args.realtime:
+            row["t_s"] = round(i / float(seq.frame_rate or 30.0), 2)
         rect = None
         if do_match and do_rectify:
             rect = rectify(img, valid, K, Rcw, agl, georef.gsd, float(xcfg["max_ray_deg"]), float(xcfg["max_range_m"]))
@@ -295,6 +382,9 @@ def main() -> int:
                 rel_compass = compass
                 rel_heading = ekf.yaw_deg if fusion and ekf.initialized else None
                 psi_used = 0.0
+            if init_en is not None and fusion and ekf.initialized:
+                # Kaybolursa yeniden arama son tahmini konum çevresinde (belirsizlik kadar genişletilmiş)
+                loc.set_search_region(*ekf.position, max(init_r / 2, 3 * ekf.sigma_pos_m + 300.0))
             if fusion and ekf.initialized and loc.tracking and map_fail_streak < max_lost:
                 # Takip çapası ve yön EKF'den: odometri sayesinde eşleme yapılmayan karelerde de güncel
                 loc.anchor = nearest_chunk(*ekf.position)
@@ -304,9 +394,22 @@ def main() -> int:
             else:
                 # Ölçek bilinmiyorsa (telemetrisiz, ilk konum ya da takip kaybı) aday m/piksel değerleri taranır;
                 # en çok inlier veren seçilir. Bilinen ölçekte tek deneme yapılır.
-                cands = [gsd] if gsd is not None else [float(g) for g in tcfg["gsd_candidates_m"]]
+                cands = [gsd] if gsd is not None else gsd_cands
                 best = None
-                for gc in cands:
+                if len(cands) > 1 and loc.retriever is not None and tcfg.get("scan_pairs"):
+                    # Tek birleşik arama: tüm (ölçek x açı) görünümleri DINOv2 ile puanlanır, toplamda en iyi
+                    # çiftler LightGlue'ya gider (ölçek başına ayrı aramadan ~3-5 kat hızlı)
+                    ims = []
+                    for gc in cands:
+                        sm, _ = scale_to_map(img, gc, georef.gsd)
+                        ims.append((sm, resize_mask(valid, sm.shape[:2])))
+                    rr, si = loc.localize_multiscale(ims, rel_compass, n_pairs=tcfg.get("scan_pairs"),
+                                                     stop_at=tcfg.get("early_stop_inliers"))
+                    best = (rr, ims[si][0], ims[si][1], cands[si], (loc.anchor, loc.heading, list(loc._headings), loc.lost))
+                    cands_loop = []
+                else:
+                    cands_loop = cands
+                for gc in cands_loop:
                     sm, _ = scale_to_map(img, gc, georef.gsd)
                     sv = resize_mask(valid, sm.shape[:2])
                     if len(cands) > 1:
@@ -362,6 +465,8 @@ def main() -> int:
                         m_ = r.result.inlier_mask
                         live.set_match(r.view_image, r.chunk_id, r.result.p0[m_], r.result.p1[m_], r.ok, i,
                                        r.result.n_inliers)
+                if r.ok and rect is None and sim_canvas is None:
+                    overlay_recs.append((i, r.chunk_id, r.H.copy(), gsd, r.result.n_inliers))
                 if r.ok:
                     if fusion:
                         # Eğikken kameranın altı görünen bölgenin dışına düşer ve oraya "uzatılarak"
@@ -421,13 +526,19 @@ def main() -> int:
         g = [r["gsd_meas"] for r in rows if r.get("gsd_meas")]
         if g:
             msg = f"Ölçek    : görüntüden ölçülen m/piksel medyan {np.median(g):.4f}"
-            if has_gt and not math.isnan(seq.gsd_at_agl(seq[0].gt.altitude_m - float(es_cfg['ground_elevation_m']))):
-                ref = np.median([seq.gsd_at_agl(seq[r['frame']].gt.altitude_m - float(es_cfg['ground_elevation_m']), r['frame'])
+            if has_gt and not math.isnan(seq.gsd_at_agl(seq[0].gt.altitude_m - ground.at(seq[0].gt.lat, seq[0].gt.lon))):
+                ref = np.median([seq.gsd_at_agl(seq[r['frame']].gt.altitude_m - ground.at(seq[r['frame']].gt.lat, seq[r['frame']].gt.lon), r['frame'])
                                  for r in rows if r.get("gsd_meas")])
                 msg += f" (telemetriden beklenen ~{ref:.4f}; ölçülen/beklenen {np.median(g) / ref:.3f})"
             print(msg)
     save_trajectory(out_dir / "trajectory.png", rows, raster_path, georef, seq, tag, fusion)
     save_kml(out_dir / "track.kml", rows, seq.name)
+    if overlay_recs:
+        np.savez_compressed(out_dir / "matches.npz", frame=np.array([o[0] for o in overlay_recs]),
+                            chunk=np.array([o[1] for o in overlay_recs]), H=np.stack([o[2] for o in overlay_recs]),
+                            gsd=np.array([o[3] for o in overlay_recs]), inliers=np.array([o[4] for o in overlay_recs]))
+        save_overlays(out_dir / "dogrulama.jpg", overlay_recs, seq, raster_path, georef, chunks,
+                      mask_boxes, smeta.get("mask_until_s"), is_video, roi=roi)
     print(f"Çıktılar : {out_dir}")
     return 0
 
@@ -457,10 +568,11 @@ def summarize(rows, out_dir, K, method, fusion):
         print(f"  hata (OK)   : {_stats(merrs)}")
     if fusion:
         fz = [r for r in rows if r["fused_err_m"] != ""]
+        n_pos = sum("fused_e" in r for r in rows)
         ferrs = np.array([r["fused_err_m"] for r in fz], dtype=float)
         sig = np.array([r["sigma_m"] for r in fz], dtype=float)
         st = {s: sum(r["ekf_status"] == s for r in rows) for s in ("accepted", "rejected", "reinit", "vo", "kör")}
-        print(f"Füzyon (EKF)  : {len(fz)}/{n} karede konum var | harita ölçümü kabul {st['accepted']}, "
+        print(f"Füzyon (EKF)  : {n_pos}/{n} karede konum var | harita ölçümü kabul {st['accepted']}, "
               f"red {st['rejected']}, yeniden başlatma {st['reinit']} | yalnız odometri {st['vo']}, kör {st['kör']}")
         if len(ferrs):
             print(f"  hata        : {_stats(ferrs)}")
@@ -488,11 +600,9 @@ def save_trajectory(path, rows, raster_path, georef, seq, tag, fusion):
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    ov = read_overview_rgb(raster_path, 4)
     xmin, ymin, xmax, ymax = georef.bounds
     gt = np.array([georef.latlon_to_map(r["gt_lat"], r["gt_lon"]) for r in rows if r["gt_lat"] != ""])
     fig, ax = plt.subplots(figsize=(10, 10))
-    ax.imshow(ov, extent=(xmin, xmax, ymin, ymax))
     if len(gt):
         ax.plot(gt[:, 0], gt[:, 1], "-", color="white", lw=3, label="gerçek rota")
     else:                             # gerçek konum yok: tahminlerin çevresini göster
@@ -508,14 +618,90 @@ def save_trajectory(path, rows, raster_path, georef, seq, tag, fusion):
         if len(fz):
             ax.plot(fz[:, 0], fz[:, 1], "-", color="deepskyblue", lw=1.5, label="EKF füzyonu", zorder=4)
     pad = 250
-    ax.set_xlim(max(xmin, gt[:, 0].min() - pad), min(xmax, gt[:, 0].max() + pad))
-    ax.set_ylim(max(ymin, gt[:, 1].min() - pad), min(ymax, gt[:, 1].max() + pad))
+    x0, x1 = max(xmin, gt[:, 0].min() - pad), min(xmax, gt[:, 0].max() + pad)
+    y0, y1 = max(ymin, gt[:, 1].min() - pad), min(ymax, gt[:, 1].max() + pad)
+    # Arka plan: haritanın tamamı değil, yalnız görünen bölge (~2000 px) okunur (şehir haritası 22 000 px)
+    px0, py1 = georef.map_to_pixel(x0, y0)
+    px1, py0 = georef.map_to_pixel(x1, y1)
+    px0, py0 = int(max(0, math.floor(px0))), int(max(0, math.floor(py0)))
+    pw = min(int(math.ceil(px1)) - px0 + 1, georef.width - px0)
+    ph = min(int(math.ceil(py1)) - py0 + 1, georef.height - py0)
+    f = max(1.0, max(pw, ph) / 2000)
+    bg = read_region_rgb(raster_path, px0, py0, pw, ph, out_w=max(1, int(pw / f)), out_h=max(1, int(ph / f)))
+    ex0, ey1 = georef.corner_to_map(px0, py0)
+    ex1, ey0 = georef.corner_to_map(px0 + bg.shape[1] * f, py0 + bg.shape[0] * f)
+    ax.imshow(bg, extent=(ex0, ex1, ey0, ey1), zorder=0)
+    ax.set_xlim(x0, x1)
+    ax.set_ylim(y0, y1)
     ax.ticklabel_format(useOffset=False, style="plain")
     ax.legend(loc="upper right")
     ax.set_title(f"{seq.name}: GPS'siz konum tahmini" + (f" [{tag}]" if tag else "") + " (UTM 36N, m)")
     plt.tight_layout()
     plt.savefig(path, dpi=110)
     plt.close(fig)
+
+
+def crop_roi(a: np.ndarray, roi) -> np.ndarray:
+    """Görüntüyü/maskeyi oranlı bölgeye [x0, y0, x1, y1] kırpar."""
+    h, w = a.shape[:2]
+    x0, y0, x1, y1 = roi
+    return np.ascontiguousarray(a[int(y0 * h):int(round(y1 * h)), int(x0 * w):int(round(x1 * w))])
+
+
+def save_overlays(path, recs, seq, raster_path, georef, chunks, mask_boxes, mask_until, is_video, n_show=12,
+                  roi=None):
+    """Görsel doğrulama (gerçek konum yokken asıl kanıt): eşit aralıklı seçilen başarılı eşlemelerde
+    sol: kamera karesi; orta: referans haritanın, bulunan homografiyle KAMERANIN GÖRDÜĞÜ AÇIDAN
+    çizilmiş hali (konum doğruysa sol ile neredeyse aynı görünür); sağ: kare, haritanın üstüne
+    üstten bindirilmiş (sarı çerçeve = kameranın gördüğü alan)."""
+    import cv2
+
+    sel = [recs[j] for j in np.unique(np.linspace(0, len(recs) - 1, min(n_show, len(recs))).round().astype(int))]
+    tiles = []
+    T = 420                                               # karo boyu (px)
+    for i, cid, H, gsd, nin in sel:
+        img = seq.read_rgb(i)
+        if roi:
+            img = crop_roi(img, roi)
+        small, _ = scale_to_map(img, gsd, georef.gsd)
+        ch = chunks[cid]
+        hh, ww = small.shape[:2]
+        corners = np.array([[0, 0, 1], [ww, 0, 1], [ww, hh, 1], [0, hh, 1]], float) @ H.T
+        corners = corners[:, :2] / corners[:, 2:] + [ch.px_x0, ch.px_y0]            # harita pikseli
+        cx, cy = corners.mean(0)
+        half = max(np.ptp(corners[:, 0]), np.ptp(corners[:, 1])) * 0.75 + 40
+        x0, y0 = int(max(0, cx - half)), int(max(0, cy - half))
+        side = int(min(2 * half, georef.width - x0, georef.height - y0))
+        crop = read_region_rgb(raster_path, x0, y0, side, side)
+        f = T / side
+        A = np.array([[f, 0, -x0 * f], [0, f, -y0 * f], [0, 0, 1]]) @ np.array(
+            [[1, 0, ch.px_x0], [0, 1, ch.px_y0], [0, 0, 1]]) @ H                # kare px -> karo px
+        mapt = cv2.resize(crop, (T, T), interpolation=cv2.INTER_AREA)
+        # Haritanın kameradan görünüşü: kare px -> (yerel) kırpma px dönüşümünün tersiyle harita kareye çizilir
+        A0 = np.array([[1, 0, ch.px_x0 - x0], [0, 1, ch.px_y0 - y0], [0, 0, 1]]) @ H
+        Wc = int(T * img.shape[1] / img.shape[0])
+        persp = cv2.warpPerspective(crop, np.diag([Wc / ww, T / hh, 1.0]) @ np.linalg.inv(A0), (Wc, T),
+                                    flags=cv2.INTER_LINEAR)
+        warped = cv2.warpPerspective(small, A, (T, T))
+        wmask = cv2.warpPerspective(np.ones(small.shape[:2], np.uint8), A, (T, T)) > 0
+        blend = mapt.copy()
+        blend[wmask] = (0.5 * mapt[wmask] + 0.5 * warped[wmask]).astype(np.uint8)
+        poly = (np.c_[corners, np.ones(4)] - [x0, y0, 0])[:, :2] * f
+        cv2.polylines(blend, [np.int32(poly)], True, (255, 255, 0), 2, cv2.LINE_AA)
+        cam = cv2.resize(img, (Wc, T), interpolation=cv2.INTER_AREA)
+        sep = np.full((T, 6, 3), 255, np.uint8)
+        tile = np.concatenate([cam, sep, persp, sep, blend], 1)
+        e, n = georef.pixel_to_map(cx, cy)
+        lat, lon = georef.map_to_latlon(e, n)
+        lbl = (f"{seq.time_s(i):.1f} s" if is_video else f"kare {i}") + f" | {nin} inlier | {lat:.5f}, {lon:.5f}"
+        cv2.rectangle(tile, (0, 0), (tile.shape[1], 30), (0, 0, 0), -1)
+        cv2.putText(tile, lbl, (8, 21), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (255, 255, 255), 1, cv2.LINE_AA)
+        tiles.append(tile)
+    cols = 2
+    rows_ = [np.concatenate(tiles[k:k + cols] + [np.zeros_like(tiles[0])] * (cols - len(tiles[k:k + cols])), 1)
+             for k in range(0, len(tiles), cols)]
+    sheet = np.concatenate([np.pad(r, ((0, 10), (0, 0), (0, 0)), constant_values=255) for r in rows_], 0)
+    cv2.imwrite(str(path), cv2.cvtColor(sheet, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_JPEG_QUALITY, 88])
 
 
 def save_kml(path, rows, name):

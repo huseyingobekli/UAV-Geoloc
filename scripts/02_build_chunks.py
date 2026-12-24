@@ -2,13 +2,14 @@
 Adım 2 — Chunk veritabanı
 =========================
 
-Kampüs referans haritasını (paths.reference_map) örtüşen chunk'lara böler.
+Alanın referans haritasını (paths.reference_map) örtüşen chunk'lara böler.
 Her chunk için kimlik, ızgara konumu, piksel penceresi, UTM sınırları,
 merkezin enlem/boylamı, 8 komşusu ve bir doku skoru kaydedilir.
 
 Çalıştırma:
     python scripts/02_build_chunks.py
     python scripts/02_build_chunks.py --size 256 --overlap 0.5     # deney için farklı boyut
+    python scripts/02_build_chunks.py --config configs/sakarya.yaml  # başka bir alan
 
 Çıktılar (ör. size=512, overlap=0.5):
     data/cache/chunks_s512_o50.sqlite     chunk veritabanı
@@ -43,12 +44,14 @@ def sanity_checks(georef: GeoReference, chunks) -> list[str]:
     """Izgaranın tutarlılığını kontrol eder; sorun varsa mesaj listesi döndürür."""
     problems = []
 
-    # 1) Her piksel en az bir chunk tarafından kapsanıyor mu?
-    cover = np.zeros((georef.height, georef.width), dtype=np.uint8)
-    for ch in chunks:
-        cover[ch.px_y0:ch.px_y0 + ch.px_size, ch.px_x0:ch.px_x0 + ch.px_size] = 1
-    if not cover.all():
-        problems.append(f"{int((cover == 0).sum())} piksel hiçbir chunk'a girmiyor")
+    # 1) Her piksel en az bir chunk tarafından kapsanıyor mu? Izgara satır x sütun çarpımı olduğu için
+    #    iki eksende ayrı ayrı bakmak yeter (şehir haritasında 22 000² piksellik maske gerekmez).
+    for axis, length, key in (("x", georef.width, "px_x0"), ("y", georef.height, "px_y0")):
+        cover = np.zeros(length, dtype=bool)
+        for start in {getattr(ch, key) for ch in chunks}:
+            cover[start:start + chunks[0].px_size] = True
+        if not cover.all():
+            problems.append(f"{axis} ekseninde {int((~cover).sum())} piksel hiçbir chunk'a girmiyor")
 
     # 2) Komşuluk simetrik mi?
     nb = {c.id: set(c.neighbors) for c in chunks}
@@ -86,7 +89,9 @@ def save_figure(path, raster_path, georef, chunks, meta, example_id: int) -> Non
     ce = [c.center_e for c in chunks]
     cn = [c.center_n for c in chunks]
     tex = [c.texture for c in chunks]
-    sc = ax.scatter(ce, cn, c=tex, cmap="viridis", s=22, edgecolors="white", linewidths=0.4)
+    # Nokta boyutu chunk sayısına göre küçülür (kampüs 256, şehir ~7 400 chunk)
+    ms = 22 * min(1.0, 256 / len(chunks)) ** 0.5
+    sc = ax.scatter(ce, cn, c=tex, cmap="viridis", s=ms, edgecolors="white", linewidths=0.4 if ms > 6 else 0)
     cb = fig.colorbar(sc, ax=ax, fraction=0.035, pad=0.01)
     cb.set_label("Doku skoru (düşük = az detay)", fontsize=9)
 
@@ -150,6 +155,7 @@ def main() -> int:
         print(f"HATA: Haritanın CRS'i {georef.crs}, beklenen {cfg['area']['crs_metric']}.")
         return 1
     xmin, ymin, xmax, ymax = georef.bounds
+    print(f"Alan     : {cfg['area']['name']}  ({cfg['_config_path']})")
     print(f"Harita   : {raster_path.name}  |  {georef.width} x {georef.height} px  |  "
           f"{georef.gsd:.3f} m/piksel  |  {georef.crs}")
     print(f"Kapsam   : E {xmin:.1f} – {xmax:.1f}, N {ymin:.1f} – {ymax:.1f}  "
@@ -176,7 +182,8 @@ def main() -> int:
     if meta2 != meta:
         problems.append("SQLite'tan geri okunan meta veri farklı")
 
-    # Örnek chunk: ayardaki referans noktaya (Kongre Merkezi) en yakın chunk
+    # Örnek chunk: ayardaki referans noktaya (area.center_name) en yakın chunk
+    ref_name = cfg["area"].get("center_name", "referans nokta")
     ex_e, ex_n = georef.latlon_to_map(cfg["area"]["center_lat"], cfg["area"]["center_lon"])
     example_id = min(chunks, key=lambda c: (c.center_e - ex_e) ** 2 + (c.center_n - ex_n) ** 2).id
     save_figure(fig_path, raster_path, georef, chunks, meta, example_id)
@@ -188,7 +195,7 @@ def main() -> int:
           f"adım {meta['stride_px']} px = {meta['stride_px'] * georef.gsd:.1f} m")
     print(f"Doku     : min {tex.min():.1f}, medyan {np.median(tex):.1f}, maks {tex.max():.1f}  |  "
           f"en düşük 5: {', '.join(f'#{c.id}' for c in low)}")
-    print(f"Örnek    : chunk #{example_id} (Kongre Merkezi'ne en yakın), komşular {chunks[example_id].neighbors}")
+    print(f"Örnek    : chunk #{example_id} ({ref_name} en yakın), komşular {chunks[example_id].neighbors}")
     print(f"\nVeritabanı : {db_path}")
     print(f"GeoJSON    : {geojson_path}")
     print(f"Görsel     : {fig_path}")

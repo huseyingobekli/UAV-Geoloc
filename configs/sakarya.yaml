@@ -1,0 +1,63 @@
+# Sakarya — Adapazarı şehir merkezi (+ Serdivan ve SAÜ Esentepe Kampüsü).
+# Ortak ayarlar default.yaml'dan gelir; burada yalnızca alana özgü olanlar var.
+#
+# Kullanım:   python scripts\02_build_chunks.py --config configs\sakarya.yaml
+#   ya da:    $env:UAVGEO_CONFIG = "configs/sakarya.yaml"   (bu oturumdaki tüm betikler bu alanı kullanır)
+extends: default.yaml
+
+area:
+  name: sakarya
+  # Örnek/referans nokta: Adapazarı merkezi, Uzunçarşı civarı (yaklaşık).
+  center_name: Adapazarı merkezine
+  center_lat: 40.7806
+  center_lon: 30.4033
+  # Kapsam (UTM 36N, metre): [xmin, xmax, ymin, ymax]
+  # 22 272 x 22 272 px x 0,45 m = 10,02 x 10,02 km. Kenar 256 px'in (chunk adımı) katı: 86 x 86 = 7 396 chunk.
+  # Adapazarı merkezi (E 280 880, N 4 517 646), Serdivan ve kampüs (E 273 750-275 708, N 4 512 542-4 514 500)
+  # bu kutunun içinde: kampüs uçuşları (B, C, D, E01-E10, video1-3) şehir haritasında da test edilebilir.
+  full_extent_utm: null
+  extent_utm: [272900, 282922.4, 4511000, 4521022.4]
+  gsd_m: 0.45
+  preview_grid_m: 1000        # 01_prepare_reference önizlemesindeki ızgara aralığı
+
+paths:
+  reference_full: null        # ana haritadan kesme yok: QGIS çıktısı doğrudan referans harita
+  reference_map: data/reference/sakarya_adapazari.tif
+  cache_dir: data/cache/sakarya
+  outputs_dir: outputs/sakarya
+  es_projects_dir: data/es_projects/sakarya
+
+sources:
+  earth_studio:
+    # Adapazarı ovası deniz seviyesinden ~30-40 m yüksekte (TAHMİNİ). Kampüste 215 m, homografi
+    # ölçeğinden ölçülmüştü; ilk Sakarya uçuşu render edilince aynı yolla doğrulanmalı.
+    # Zemini farklı olan sekanslar (ör. kampüs uçuşları, 215 m) kendi meta.yaml'ında
+    # `ground_elevation_m` ile bunu geçersiz kılar.
+    ground_elevation_m: 35
+    # Kare başına zemin: DEM'den kameranın tam altı (lazer altimetre benzetimi). meta.yaml'da
+    # ground_elevation_m olan sekanslarda (kampüs uçuşları) o sabit kullanılır.
+    # Copernicus GLO-30 (30 m), https://copernicus-dem-30m.s3.amazonaws.com/ (açık veri)
+    ground_dem: data/reference/dem/Copernicus_DSM_COG_10_N40_00_E030_00_DEM.tif
+    ground_dem_offset_m: 0      # DEM (yüzey modeli) ile Earth Studio zemini arasındaki sabit fark; ilk uçuşta kalibre edilecek
+
+# --- Kaba arama ---
+retrieval:
+  # 7 396 chunk arasında (kampüste 256) DINOv2'nin doğru chunk'ı ilk 10'a koyma olasılığı düşer.
+  # Başlangıç değeri; ilk uçuşlarda global aramanın isabet oranına bakılarak ayarlanmalı.
+  top_k: 20
+
+# --- Rastgele uçuşlar (gen_earth_studio_projects.py --random N --seed S) ---
+random_flights:
+  agl_m: [150, 400]            # yerden yükseklik aralığı (eğik kamerada üst sınır 320 m)
+  segment_m: [250, 450]        # ara noktalar arası mesafe
+  waypoints: [4, 6]            # ara nokta sayısı (rota ~0,8-2,3 km)
+  max_turn_deg: 60             # ara noktada en büyük dönüş
+  speed_m_s: [120, 200]        # kampüs uçuşlarına yakın (kare başına 4-7 m; görüş alanı ~100-300 m)
+  oblique_tilt_deg: [15, 35]   # eğik kamera açısı
+  start_margin_m: 500          # başlangıç noktasının harita kenarına uzaklığı
+  min_texture: 15              # rotanın %20'sinden fazlası bu dokudan düşük chunk'larda ise atılır
+  include_utm:                 # rota TAMAMEN bu bölgelerde kalır: Adapazarı şehir merkezi (~4,5 x 4,5 km,
+                               # merkez E 280880, N 4517646; Serdivan ve kampüs dışarıda)
+    - [[278600, 4515300], [282400, 4515300], [282400, 4519800], [278600, 4519800]]
+  exclude_utm:                 # rotanın girmeyeceği bölgeler (UTM 36N): Sapanca gölü
+    - [[272900, 4513600], [273700, 4513500], [274300, 4513150], [274750, 4512700], [274500, 4511000], [272900, 4511000]]

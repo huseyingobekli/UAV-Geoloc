@@ -75,3 +75,22 @@ def test_open_sequence_picks_frames_folder(tmp_path):
     frames = [{"coordinate": {"latitude": 40.0, "longitude": 30.0, "altitude": 300}, "fovVertical": 20}] * 3
     (d / "x.json").write_text(json.dumps({"width": 8, "height": 8, "frameRate": 30, "cameraFrames": frames}))
     assert isinstance(open_sequence(d), EarthStudioSequence)
+
+
+def test_video_time_range_from_meta(tmp_path):
+    """meta.yaml'daki start_s/end_s/sample_fps: yalnız o aralık, verilen hızda okunur."""
+    _make_video(tmp_path / "v", n=30, fps=10, with_json=False)
+    (tmp_path / "v" / "meta.yaml").write_text("start_s: 1.0\nend_s: 2.0\nsample_fps: 5\n", encoding="utf-8")
+    seq = open_sequence(tmp_path / "v")
+    assert [f.source_index for f in seq.frames] == [10, 12, 14, 16, 18, 20]
+    assert [_frame_no(seq.read_rgb(i)) for i in range(len(seq))] == [10, 12, 14, 16, 18, 20]
+    assert seq.time_s(0) == pytest.approx(1.0) and seq.time_s(len(seq) - 1) == pytest.approx(2.0)
+    # Komut satırı değerleri meta.yaml'ı ezer
+    seq2 = open_sequence(tmp_path / "v", start_s=0.0, end_s=0.5)
+    assert [f.source_index for f in seq2.frames] == [0, 2, 4]
+
+
+def test_video_empty_time_range_rejected(tmp_path):
+    _make_video(tmp_path / "v", n=30, fps=10, with_json=False)
+    with pytest.raises(ValueError):
+        open_sequence(tmp_path / "v", start_s=5.0, end_s=6.0)

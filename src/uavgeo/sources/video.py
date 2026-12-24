@@ -15,8 +15,11 @@ videodaki asıl kare numarasıdır.
 Okuma sıralı yapılır (H.264'te rastgele erişim yavaş ve bazen hatalıdır); geriye ya da uzağa
 atlanırsa video yeniden konumlandırılır.
 
+Zaman aralığı: `start_s` / `end_s` verilirse (ya da klasördeki meta.yaml'da) yalnız o bölüm
+işlenir (ör. YouTube videosunun kameranın aşağı baktığı kısmı).
+
 Not: Telemetri (konum, irtifa, yön, eğim, görüş açısı) şimdilik Earth Studio JSON biçiminden
-okunur. Telemetrisiz video ve DJI .SRT desteği sonraki adımdır.
+okunur. Telemetri yoksa 04_localize telemetrisiz kipte çalışır (ölçek ve yön görüntüden).
 """
 
 from __future__ import annotations
@@ -51,7 +54,8 @@ def find_video(root: Path) -> Path:
 
 
 class VideoSequence(SequenceBase):
-    def __init__(self, root: str | Path, sample_fps: float | None = None, telemetry: str | Path | None = None):
+    def __init__(self, root: str | Path, sample_fps: float | None = None, telemetry: str | Path | None = None,
+                 start_s: float | None = None, end_s: float | None = None):
         root = Path(root)
         self.video_path = root if root.is_file() else find_video(root)
         self.root = self.video_path.parent
@@ -85,11 +89,20 @@ class VideoSequence(SequenceBase):
         step = max(1, int(round(self.source_fps / sample_fps))) if sample_fps else 1
         self.step = step
         self.frame_rate = self.source_fps / step
+        first = max(0, int(round((start_s or 0) * self.source_fps)))
+        last = min(n_src, int(round(end_s * self.source_fps)) + 1) if end_s is not None else n_src
+        if first >= last:
+            raise ValueError(f"Boş zaman aralığı: {start_s} - {end_s} s (video {n_src / self.source_fps:.1f} s)")
+        self.start_s, self.end_s = first / self.source_fps, (last - 1) / self.source_fps
         self.frames: list[VideoFrame] = [
-            VideoFrame(k, s, gts[s] if gts is not None else None) for k, s in enumerate(range(0, n_src, step))]
+            VideoFrame(k, s, gts[s] if gts is not None else None) for k, s in enumerate(range(first, last, step))]
 
         self._cap: cv2.VideoCapture | None = None
         self._next = 0                        # okunacak sıradaki asıl kare numarası
+
+    def time_s(self, i: int) -> float:
+        """i. (örneklenmiş) karenin videodaki zamanı (s)."""
+        return self.frames[i].source_index / self.source_fps
 
     @property
     def has_telemetry(self) -> bool:

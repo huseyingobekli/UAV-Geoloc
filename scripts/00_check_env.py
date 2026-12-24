@@ -35,15 +35,26 @@ OUT_DIR = ROOT / "outputs"
 
 
 def _area_from_config() -> tuple[float, float, str]:
-    """Örnek noktayı ve metrik CRS'i configs/default.yaml'dan okur.
-    Bu script ortam kurulmadan da çalışabilmeli; bu yüzden uavgeo paketine bağımlı değil
-    ve YAML okunamazsa varsayılanlara döner."""
+    """Örnek noktayı ve metrik CRS'i ayar dosyasından okur (--config, UAVGEO_CONFIG ya da
+    configs/default.yaml). Bu script ortam kurulmadan da çalışabilmeli; bu yüzden uavgeo paketine
+    bağımlı değil ve YAML okunamazsa varsayılanlara döner. Alan dosyasında olmayan anahtarlar
+    'extends' ile devralınan dosyadan okunur."""
+    import os
+
     defaults = (40.7412, 30.3294, "EPSG:32636")
+    path = os.environ.get("UAVGEO_CONFIG") or "configs/default.yaml"
+    if "--config" in sys.argv[:-1]:
+        path = sys.argv[sys.argv.index("--config") + 1]
     try:
         import yaml
 
-        with open(ROOT / "configs" / "default.yaml", encoding="utf-8") as f:
-            area = yaml.safe_load(f)["area"]
+        area: dict = {}
+        p = Path(path) if Path(path).is_absolute() else ROOT / path
+        while p is not None:
+            with open(p, encoding="utf-8") as f:
+                cfg = yaml.safe_load(f) or {}
+            area = {**(cfg.get("area") or {}), **area}
+            p = p.parent / cfg["extends"] if cfg.get("extends") else None
         return float(area["center_lat"]), float(area["center_lon"]), str(area["crs_metric"])
     except Exception:  # noqa: BLE001
         return defaults

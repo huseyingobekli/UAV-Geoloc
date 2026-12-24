@@ -61,6 +61,14 @@ class GeoReference:
                 raise ValueError(f"{path} dosyasında CRS bilgisi yok.")
             return cls(src.transform, src.crs.to_string(), src.width, src.height)
 
+    @classmethod
+    def from_extent(cls, extent_utm, gsd: float, crs: str) -> "GeoReference":
+        """Henüz dosyası olmayan bir harita için: [xmin, xmax, ymin, ymax] kapsamı ve m/piksel değerinden
+        (ör. QGIS'ten alınmadan önce uçuş planlamak için)."""
+        xmin, xmax, ymin, ymax = (float(v) for v in extent_utm)
+        width, height = int(round((xmax - xmin) / gsd)), int(round((ymax - ymin) / gsd))
+        return cls(Affine(gsd, 0.0, xmin, 0.0, -gsd, ymax), crs, width, height)
+
     # ------------------------------------------------------------------ özellikler
     @property
     def gsd(self) -> float:

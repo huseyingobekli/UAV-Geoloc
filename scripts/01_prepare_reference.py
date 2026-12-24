@@ -3,7 +3,7 @@ Adım 1 — Referans haritayı hazırla
 ==================================
 
 QGIS'ten alınan ana haritadan (configs/default.yaml -> paths.reference_full)
-kampüs kesitini (area.campus_extent_utm) keser ve geliştirmede kullanılacak
+alanın kesitini (area.extent_utm) keser ve geliştirmede kullanılacak
 referans haritayı yazar (paths.reference_map).
 
 Ana harita SİLİNMEZ: göl kıyısı, tarım arazisi ve yerleşim içerdiği için
@@ -27,6 +27,8 @@ birebir karşılaştırılamaz; "tüm haritada arama" deneyinde bunu göz önün
 Çalıştırma:
     python scripts/01_prepare_reference.py                # ana haritadan kes
     python scripts/01_prepare_reference.py --repack       # mevcut kampüs haritasını yeniden paketle
+    python scripts/01_prepare_reference.py --config configs/sakarya.yaml --repack   # Sakarya haritası
+    python scripts/01_prepare_reference.py --config configs/sakarya.yaml --reproject  # yanlış CRS'te alındıysa
     python scripts/01_prepare_reference.py --config configs/default.yaml
 
 Çıktılar:
@@ -58,8 +60,66 @@ TILED_PROFILE = dict(
 OVERVIEWS = [2, 4, 8, 16]
 
 
-def repack(path: Path) -> None:
-    """Haritayı pikselleri değiştirmeden döşemeli/sıkıştırmalı/piramitli olarak yeniden yazar."""
+def _rel(p: Path) -> Path:
+    """Proje içindeyse göreli yol (kısa çıktı), değilse olduğu gibi."""
+    try:
+        return p.relative_to(ROOT)
+    except ValueError:
+        return p
+
+
+STRIP_ROWS = 1024   # yeniden paketlemede bir seferde okunan satır sayısı (şehir haritası ~1,5 GB)
+
+
+def check_export(path: Path, cfg: dict) -> list[str]:
+    """QGIS çıktısını alan ayarıyla karşılaştırır: CRS, piksel boyutu ve kapsam (area.extent_utm)."""
+    area = cfg["area"]
+    want = area.get("extent_utm")
+    warns = []
+    with rasterio.open(path) as src:
+        if src.crs is None or src.crs.to_string() != area["crs_metric"]:
+            warns.append(f"CRS {src.crs}, beklenen {area['crs_metric']} (QGIS'te proje CRS'ini ayarla "
+                         "ya da --reproject ile dönüştür)")
+        if abs(src.res[0] - src.res[1]) > 1e-6:
+            warns.append(f"piksel kare değil: {src.res}")
+        gsd_want = area.get("gsd_m")
+        if gsd_want and abs(src.res[0] - gsd_want) > 0.005:
+            warns.append(f"piksel boyutu {src.res[0]:.4f} m, beklenen {gsd_want} m")
+        if want:
+            xmin, xmax, ymin, ymax = want
+            b = src.bounds
+            d = max(abs(b.left - xmin), abs(b.right - xmax), abs(b.bottom - ymin), abs(b.top - ymax))
+            if d > 2 * src.res[0]:
+                warns.append(f"kapsam beklenenden {d:.1f} m farklı: E {b.left:.1f}-{b.right:.1f}, "
+                             f"N {b.bottom:.1f}-{b.top:.1f} (beklenen {want})")
+        print(f"  Dosya    : {path.name} | {src.width} x {src.height} px | {src.res[0]:.4f} m/px | {src.crs}")
+    return warns
+
+
+def crop_window(src, extent_utm) -> Window | None:
+    """Harita istenen kapsamdan büyükse ve piksel ızgarası kapsamla hizalıysa, kapsamın tam sayılı
+    penceresi (kayıpsız kırpma). Kırpmaya gerek yoksa ya da ızgara hizalı değilse None.
+    QGIS 'Convert map to raster' çıktıyı karo boyutunun katına yuvarlayıp sağa/alta taşırabiliyor."""
+    if not extent_utm:
+        return None
+    xmin, xmax, ymin, ymax = extent_utm
+    inv = ~src.transform
+    c0, r0 = inv * (xmin, ymax)
+    c1, r1 = inv * (xmax, ymin)
+    if max(abs(v - round(v)) for v in (c0, r0, c1, r1)) > 1e-3:
+        return None                                          # hizalı değil: kırpma yeniden örnekleme ister
+    c0, r0, c1, r1 = (int(round(v)) for v in (c0, r0, c1, r1))
+    if c0 < 0 or r0 < 0 or c1 > src.width or r1 > src.height:
+        return None                                          # kapsam haritadan taşıyor
+    if (c0, r0, c1, r1) == (0, 0, src.width, src.height):
+        return None
+    return Window(c0, r0, c1 - c0, r1 - r0)
+
+
+def repack(path: Path, extent_utm=None) -> None:
+    """Haritayı pikselleri değiştirmeden döşemeli/sıkıştırmalı/piramitli olarak yeniden yazar.
+    Büyük haritalar (şehir ölçeği) için şerit şerit okunur/yazılır/doğrulanır; tamamı belleğe alınmaz.
+    extent_utm verilirse ve harita ondan büyükse (ızgara hizalıyken) kapsama kayıpsız kırpılır."""
     if not path.exists():
         raise FileNotFoundError(f"Harita bulunamadı: {path}")
     backup = path.with_suffix(".orig.tif")
@@ -68,21 +128,35 @@ def repack(path: Path) -> None:
     with rasterio.open(path) as src:
         if src.count < 3:
             raise ValueError(f"En az 3 bant (RGB) bekleniyordu, {src.count} bant var.")
-        data = src.read(indexes=[1, 2, 3])
+        crop = crop_window(src, extent_utm)
+        full = Window(0, 0, src.width, src.height)
+        crop = crop or full
         profile = src.profile.copy()
         tags = src.tags()
-    profile.update(count=3, dtype="uint8", **TILED_PROFILE)
-    profile.pop("nodata", None)
+        width, height = int(crop.width), int(crop.height)
+        profile.update(count=3, dtype="uint8", width=width, height=height,
+                       transform=window_transform(crop, src.transform), **TILED_PROFILE)
+        profile.pop("nodata", None)
+        if crop != full:
+            print(f"  Kırpma   : {src.width} x {src.height} -> {width} x {height} px "
+                  f"(area.extent_utm; ızgara hizalı, yeniden örnekleme yok)")
+        with rasterio.open(tmp, "w", **profile) as dst:
+            for r0 in range(0, height, STRIP_ROWS):
+                win = Window(0, r0, width, min(STRIP_ROWS, height - r0))
+                swin = Window(crop.col_off, crop.row_off + r0, width, win.height)
+                dst.write(src.read(indexes=[1, 2, 3], window=swin), window=win)
+            dst.build_overviews(OVERVIEWS, Resampling.average)
+            dst.update_tags(**{**tags, "note": "--repack: döşemeli/DEFLATE/piramitli, pikseller değişmedi"})
 
-    with rasterio.open(tmp, "w", **profile) as dst:
-        dst.write(data)
-        dst.build_overviews(OVERVIEWS, Resampling.average)
-        dst.update_tags(**{**tags, "note": "--repack: döşemeli/DEFLATE/piramitli, pikseller değişmedi"})
-
-    # Doğrulama: pikseller ve coğrafi referans birebir aynı mı?
+    # Doğrulama: pikseller ve coğrafi referans birebir aynı mı? (şerit şerit)
     with rasterio.open(tmp) as a, rasterio.open(path) as b:
-        same = (a.crs == b.crs and a.transform == b.transform
-                and np.array_equal(a.read(indexes=[1, 2, 3]), data))
+        same = a.crs == b.crs and a.transform == window_transform(crop, b.transform)
+        for r0 in range(0, height, STRIP_ROWS):
+            if not same:
+                break
+            win = Window(0, r0, width, min(STRIP_ROWS, height - r0))
+            swin = Window(crop.col_off, crop.row_off + r0, width, win.height)
+            same = np.array_equal(a.read(indexes=[1, 2, 3], window=win), b.read(indexes=[1, 2, 3], window=swin))
     if not same:
         tmp.unlink()
         raise RuntimeError("Yeniden paketlenen dosya orijinalle aynı değil; işlem iptal edildi.")
@@ -90,11 +164,68 @@ def repack(path: Path) -> None:
     old_mb = path.stat().st_size / 1024**2
     if backup.exists():
         backup.unlink()
-    path.rename(backup)
+    try:
+        path.rename(backup)
+    except PermissionError as e:
+        raise PermissionError(f"{path.name} başka bir programda açık (QGIS katmanı?). Yeni dosya hazır: {tmp.name}. "
+                              f"Programı kapatıp {path.name} -> {backup.name}, {tmp.name} -> {path.name} "
+                              "olarak yeniden adlandır ya da komutu tekrar çalıştır.") from e
     tmp.rename(path)
     print(f"Yeniden paketlendi: {path.name}  ({old_mb:.1f} MB -> {path.stat().st_size / 1024**2:.1f} MB)")
     print(f"  Döşeme 512x512, DEFLATE, piramitler {OVERVIEWS}. Pikseller ve koordinatlar doğrulandı.")
     print(f"  Orijinal: {backup.name}  (her şey yolundaysa silebilirsin)")
+
+
+def reproject_to_area(path: Path, cfg: dict, resampling: str = "cubic") -> Path:
+    """QGIS çıktısı yanlış CRS'te (ör. proje CRS'i EPSG:3857 kaldıysa) ise haritayı alanın UTM
+    kapsamına (area.extent_utm) ve piksel boyutuna (area.gsd_m) yeniden örnekler.
+
+    Orijinal dosya silinmez: <ad>.<EPSG>.tif olarak saklanır; yeni harita <ad>.tif olarak döşemeli,
+    sıkıştırmalı ve piramitli yazılır (ayrıca --repack gerekmez). Şerit şerit işlenir.
+    Not: QGIS de XYZ katmanını (Web Mercator karoları) UTM'ye çizerken aynı yeniden örneklemeyi yapar.
+    """
+    from rasterio.transform import from_origin
+    from rasterio.vrt import WarpedVRT
+
+    area = cfg["area"]
+    xmin, xmax, ymin, ymax = area["extent_utm"]
+    gsd = float(area["gsd_m"])
+    width, height = int(round((xmax - xmin) / gsd)), int(round((ymax - ymin) / gsd))
+    dst_crs = area["crs_metric"]
+    with rasterio.open(path) as src:
+        src_crs = src.crs.to_string() if src.crs else "bilinmiyor"
+    if src_crs == dst_crs:
+        raise ValueError(f"{path.name} zaten {dst_crs}; yeniden örneklemeye gerek yok (--repack yeterli).")
+    keep = path.with_name(f"{path.stem}.{src_crs.replace(':', '')}{path.suffix}")
+    if keep.exists():
+        raise FileExistsError(f"{keep.name} zaten var; üzerine yazılmadı. Kontrol edip sil ya da taşı.")
+    tmp = path.with_suffix(".reproject.tmp.tif")
+    transform = from_origin(xmin, ymax, gsd, gsd)
+    profile = dict(width=width, height=height, count=3, dtype="uint8", crs=dst_crs, transform=transform,
+                   **TILED_PROFILE)
+    with rasterio.open(path) as src, WarpedVRT(src, crs=dst_crs, transform=transform, width=width, height=height,
+                                               resampling=Resampling[resampling]) as vrt:
+        with rasterio.open(tmp, "w", **profile) as dst:
+            for r0 in range(0, height, STRIP_ROWS):
+                win = Window(0, r0, width, min(STRIP_ROWS, height - r0))
+                dst.write(vrt.read(indexes=[1, 2, 3], window=win), window=win)
+            dst.build_overviews(OVERVIEWS, Resampling.average)
+            dst.update_tags(source=keep.name, note=f"{src_crs} -> {dst_crs}, {gsd} m/px, {resampling}")
+    # Yeni dosya hazır: önce orijinal kenara alınır, sonra yeni dosya yerine konur. Dosya başka bir
+    # programda (ör. QGIS'te katman olarak) açıksa Windows yeniden adlandırmaya izin vermez.
+    try:
+        path.rename(keep)
+    except PermissionError as e:
+        raise PermissionError(f"{path.name} başka bir programda açık (QGIS katmanı?). Kapatıp tekrar çalıştır. "
+                              f"Hazırlanan dosya: {tmp.name}") from e
+    aux = path.with_name(path.name + ".aux.xml")
+    if aux.exists():
+        aux.rename(keep.with_name(keep.name + ".aux.xml"))
+    tmp.rename(path)
+    print(f"  Orijinal : {keep.name} olarak saklandı ({src_crs})")
+    print(f"Yeniden örneklendi: {src_crs} -> {dst_crs} | {width} x {height} px | {gsd} m/px | {resampling}")
+    print(f"  {path.name}: {path.stat().st_size / 1024**2:.1f} MB (döşemeli, DEFLATE, piramitli)")
+    return keep
 
 
 def snapped_window(src, xmin, xmax, ymin, ymax) -> Window:
@@ -106,7 +237,7 @@ def snapped_window(src, xmin, xmax, ymin, ymax) -> Window:
     col0, row0 = max(0, math.floor(c0)), max(0, math.floor(r0))
     col1, row1 = min(src.width, math.ceil(c1)), min(src.height, math.ceil(r1))
     if col1 <= col0 or row1 <= row0:
-        raise ValueError("Kampüs kutusu ana haritanın dışında kalıyor. campus_extent_utm değerlerini kontrol et.")
+        raise ValueError("Kesilecek kutu ana haritanın dışında kalıyor. area.extent_utm değerlerini kontrol et.")
     return Window(col0, row0, col1 - col0, row1 - row0)
 
 
@@ -146,19 +277,38 @@ def main() -> None:
                     help="Var olan kampüs haritasının üzerine yaz (QGIS'ten doğrudan aldıysan KULLANMA)")
     ap.add_argument("--repack", action="store_true",
                     help="Kesme yapma; mevcut kampüs haritasını döşemeli/sıkıştırmalı/piramitli yeniden yaz")
+    ap.add_argument("--reproject", action="store_true",
+                    help="Harita yanlış CRS'teyse (ör. EPSG:3857) area.extent_utm ve gsd_m'ye yeniden örnekle")
+    ap.add_argument("--resampling", default="cubic", help="--reproject örnekleme yöntemi (cubic, bilinear, average...)")
     args = ap.parse_args()
 
     cfg = load_config(args.config)
-    src_path = project_path(cfg["paths"]["reference_full"])
+    src_path = project_path(cfg["paths"]["reference_full"]) if cfg["paths"].get("reference_full") else None
     dst_path = project_path(cfg["paths"]["reference_map"])
     preview_path = project_path(cfg["paths"]["outputs_dir"]) / "reference_preview.png"
 
-    if args.repack:
-        repack(dst_path)
-        save_preview(dst_path, preview_path)
-        print(f"  Önizleme : {preview_path.relative_to(ROOT)}")
+    print(f"Alan     : {cfg['area']['name']}  ({cfg['_config_path']})")
+    if args.reproject:
+        reproject_to_area(dst_path, cfg, args.resampling)
+        warns = check_export(dst_path, cfg)
+        for w in warns:
+            print(f"  UYARI    : {w}")
+        save_preview(dst_path, preview_path, grid_m=cfg["area"].get("preview_grid_m", 250))
+        print(f"  Önizleme : {_rel(preview_path)}")
         return
-    xmin, xmax, ymin, ymax = cfg["area"]["campus_extent_utm"]
+    if args.repack:
+        warns = check_export(dst_path, cfg)
+        for w in warns:
+            print(f"  UYARI    : {w}")
+        repack(dst_path, cfg["area"].get("extent_utm"))
+        save_preview(dst_path, preview_path, grid_m=cfg["area"].get("preview_grid_m", 250))
+        print(f"  Önizleme : {_rel(preview_path)}")
+        return
+    if not cfg["paths"].get("reference_full"):
+        print("Bu alanda kesilecek ana harita yok (paths.reference_full boş). QGIS'ten alınan haritayı\n"
+              f"{_rel(dst_path)} olarak kaydedip --repack ile çalıştır.")
+        return
+    xmin, xmax, ymin, ymax = cfg["area"]["extent_utm"]
     expected_crs = cfg["area"]["crs_metric"]
 
     if not src_path.exists():
@@ -203,14 +353,14 @@ def main() -> None:
     with rasterio.open(dst_path) as out:
         b = out.bounds
         size_mb = dst_path.stat().st_size / 1024**2
-        print(f"\nKampüs haritası: {dst_path.relative_to(ROOT)}")
+        print(f"\nReferans harita: {_rel(dst_path)}")
         print(f"  Boyut    : {out.width} x {out.height} px  "
               f"({(b.right - b.left) / 1000:.2f} x {(b.top - b.bottom) / 1000:.2f} km)  |  {size_mb:.1f} MB")
         print(f"  Kapsam   : xmin={b.left:.2f}, xmax={b.right:.2f}, ymin={b.bottom:.2f}, ymax={b.top:.2f}")
         print("  (Kapsam, piksel ızgarasına oturması için istenen kutudan en fazla 1 piksel farklı olabilir.)")
 
     save_preview(dst_path, preview_path)
-    print(f"  Önizleme : {preview_path.relative_to(ROOT)}")
+    print(f"  Önizleme : {_rel(preview_path)}")
 
 
 if __name__ == "__main__":

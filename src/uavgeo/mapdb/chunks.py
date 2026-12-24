@@ -128,6 +128,26 @@ def read_overview_rgb(raster_path, factor: int) -> np.ndarray:
     return np.ascontiguousarray(data.transpose(1, 2, 0))
 
 
+def read_region_rgb(raster_path, x0: int, y0: int, w: int, h: int, out_w: int | None = None,
+                    out_h: int | None = None) -> np.ndarray:
+    """Haritanın (x0, y0, w, h) piksel penceresini okur; çıktı boyutu verilirse ortalama ile küçültür.
+
+    Büyük haritalarda (ör. 10 km = 22 000 px) haritanın tamamını belleğe almadan, yalnızca
+    gereken bölgeyi gereken çözünürlükte okumak için. Pencere harita sınırlarına kırpılır.
+    """
+    import rasterio
+    from rasterio.enums import Resampling
+    from rasterio.windows import Window
+
+    with rasterio.open(raster_path) as src:
+        x0, y0 = max(0, int(x0)), max(0, int(y0))
+        w, h = min(int(w), src.width - x0), min(int(h), src.height - y0)
+        out_w, out_h = out_w or w, out_h or h
+        data = src.read(indexes=[1, 2, 3], window=Window(x0, y0, w, h), out_shape=(3, out_h, out_w),
+                        resampling=Resampling.average)
+    return np.ascontiguousarray(data.transpose(1, 2, 0))
+
+
 def compute_texture_scores(raster_path, chunks: list[Chunk], factor: int = 4) -> None:
     """Her chunk için doku skoru: gri tonda ortalama gradyan büyüklüğü (küçültülmüş haritada).
 

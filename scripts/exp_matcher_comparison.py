@@ -39,7 +39,7 @@ import cv2
 import numpy as np
 import torch
 
-from uavgeo.config import load_config, project_path
+from uavgeo.config import ground_elevation_m, load_config, project_path
 from uavgeo.geo import GeoReference
 from uavgeo.mapdb import db_name, load_chunks_sqlite, read_chunk_rgb
 from uavgeo.matching import pick_device, rgb_to_tensor
@@ -140,7 +140,7 @@ def main() -> int:
         for i in idxs:
             fr = seq[int(i)]
             img = seq.read_rgb(int(i))
-            agl = fr.gt.altitude_m - float(es_cfg["ground_elevation_m"])
+            agl = fr.gt.altitude_m - ground_elevation_m(cfg, seq)
             small, _ = scale_to_map(img, seq.gsd_at_agl(agl, int(i)), georef.gsd)
             valid = resize_mask(attribution_mask(*img.shape[:2], es_cfg["attribution_box"]), small.shape[:2])
             small, valid, M0 = rotate_image(small, -fr.gt.heading_deg, valid)      # gerçek yönle kuzeye hizala

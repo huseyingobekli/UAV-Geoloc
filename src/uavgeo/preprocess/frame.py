@@ -40,6 +40,19 @@ def attribution_mask(h: int, w: int, box_frac=None) -> np.ndarray:
     return m
 
 
+def boxes_mask(h: int, w: int, boxes, t_s: float | None = None, until_s=None) -> np.ndarray:
+    """Birden çok oranlı kutuyu (x0, y0, x1, y1) 0 yapan maske. `until_s[i]` verilmişse (None değilse)
+    i. kutu yalnız t_s < until_s[i] iken uygulanır (ör. videonun başındaki başlık yazısı)."""
+    m = np.ones((h, w), np.uint8)
+    for j, box in enumerate(boxes or []):
+        lim = until_s[j] if until_s is not None and j < len(until_s) else None
+        if lim is not None and t_s is not None and t_s >= float(lim):
+            continue
+        x0, y0, x1, y1 = box
+        m[int(y0 * h):int(math.ceil(y1 * h)), int(x0 * w):int(math.ceil(x1 * w))] = 0
+    return m
+
+
 def rotate_image(img: np.ndarray, angle_deg: float, valid: np.ndarray | None = None,
                  out_size: tuple[int, int] | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Görüntüyü merkezi etrafında döndürür; tuval, hiçbir piksel kesilmeyecek kadar büyütülür

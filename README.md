@@ -180,6 +180,7 @@ LightGlue is installed from GitHub.
 | `python scripts\03_match_frames.py` | Matches frames around the true position, without search (diagnostics) |
 | `python scripts\04_localize.py --seq C` | GPS-free localization |
 | `python scripts\exp_matcher_comparison.py` | Matcher and rotation comparison |
+| `python scripts\05_baselines.py --seq B,C` | Comparison with literature baselines (VO, retrieval, SIFT/ORB + RANSAC, NCC) |
 | `python docs\make_pipeline_diagram.py` | Regenerates the pipeline diagram |
 | `python -m pytest` | Unit tests |
 
@@ -189,6 +190,8 @@ Common options for `04_localize.py`:
 |---|---|
 | `--live` | Live view window (SPACE pause, F fullscreen, Q quit) |
 | `--record out.mp4` | Records the live view to a video |
+| `--realtime` | Real-time live view: the video plays at its own speed and never waits; each localization step takes the *current* frame and frames in between are skipped (like an onboard system). The HUD shows video time, the last processed frame, the lag and the actual processing rate |
+| `--init-latlon LAT,LON` / `--init-radius M` | Approximate start position (take-off point / last GPS fix): the global search is restricted to that area, later to the EKF position |
 | `--match-every 5` | Map match every 5th frame, odometry in between |
 | `--heading search` | No compass, the heading is searched |
 | `--no-telemetry` | Altitude, heading and tilt are not read |
@@ -196,13 +199,62 @@ Common options for `04_localize.py`:
 | `--no-fusion`, `--no-rectify`, `--no-tracking` | Turns off that stage |
 
 Each run writes `results.csv`, `trajectory.png` and a `track.kml` for Google Earth to
-`outputs/<sequence>_localize/`. All settings live in `configs/default.yaml`.
+`outputs/<sequence>_localize/`. Settings live in `configs/default.yaml` and the area configs (see Test areas).
+
+## Test areas
+
+Every area has its own config. Area configs inherit `configs/default.yaml` with `extends:` and only
+override what differs: map, extent, cache and output folders, ground elevation, flight plan.
+
+| Config | Area | Map | Chunks |
+|---|---|---|---|
+| `configs/default.yaml` | SAÜ Esentepe Campus | 1.96 x 1.96 km, 4352 px | 256 |
+| `configs/sakarya.yaml` | Sakarya: Adapazarı centre, Serdivan and the campus | 10.02 x 10.02 km, 22272 px | 7396 |
+
+Pick an area with `--config` on any script, or for the whole shell session:
+
+```powershell
+$env:UAVGEO_CONFIG = "configs/sakarya.yaml"
+```
+
+The Sakarya cache and outputs go to `data/cache/sakarya/` and `outputs/sakarya/`, so campus results
+are left untouched. The campus lies inside the Sakarya map, so the campus flights (B, C, D, E01-E10,
+video1-3) also work as tests on the city-scale map.
+
+**Ground elevation per sequence.** Earth Studio altitude is above sea level. Over a 10 km area the
+ground is not flat (Adapazarı plain ~35 m, Esentepe hills ~215 m), so a sequence can set its own
+`ground_elevation_m` in its `meta.yaml`. Otherwise the area value is used.
+
+### Setting up Sakarya
+
+1. **Map (QGIS).** Add the Esri World Imagery XYZ layer and set the project CRS to EPSG:32636. Run
+   *Processing → Raster tools → Convert map to raster* with
+   extent `272900, 282922.4, 4511000, 4521022.4 [EPSG:32636]`, map units per pixel `0.45`, Esri layer
+   only. Save it as `data/reference/sakarya_adapazari.tif`. The result should be 22272 x 22272 px.
+2. `python scripts\01_prepare_reference.py --config configs\sakarya.yaml --repack` checks CRS, pixel
+   size and extent, then rewrites the map as a tiled GeoTIFF. QGIS rounds the output up to its tile
+   size (22528 px); the extra strip on the right and bottom is cropped without resampling. If the
+   export came out in the wrong CRS (e.g. EPSG:3857), `--reproject` converts it instead.
+   In QGIS, set the project CRS to EPSG:32636 before exporting, and do not keep the output file open
+   as a layer while overwriting it.
+3. `python scripts\02_build_chunks.py --config configs\sakarya.yaml` builds 86 x 86 = 7396 chunks.
+4. `python scripts\gen_earth_studio_projects.py --config configs\sakarya.yaml` writes flights
+   S01-S12 to `data/es_projects/sakarya/`. S01-S10 mirror the campus scenarios E01-E10, S11 crosses
+   farmland and S12 is a 5.7 km route from Serdivan through the city centre. Check `plan.png` on the
+   real map before rendering.
+5. Render in Earth Studio into `data/sequences/S01/` etc., then
+   `python scripts\04_localize.py --config configs\sakarya.yaml --seq S01`.
+
+The first run computes SuperPoint and DINOv2 features for all 7396 chunks (a few minutes on the GPU;
+the SuperPoint cache is ~3.7 GB). The 35 m ground elevation is an estimate. Check it on the first
+rendered flight the same way the campus value was found (`03_match_frames.py`, homography scale).
+`retrieval.top_k` is 20 instead of 10 because global search now picks from 29 times more chunks.
 
 ## Project layout
 
 ```
 uav-geoloc/
-├─ configs/default.yaml     all settings
+├─ configs/                default.yaml (campus, shared settings), sakarya.yaml
 ├─ data/                    reference map, flights, cache (not in git, see data/README.md)
 ├─ docs/                    README images, demo video, diagram generator
 ├─ outputs/                 run outputs (not in git)

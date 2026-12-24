@@ -1,4 +1,6 @@
-# Proje ayarları. Her aşamada ilgili bölüm doldurulup genişletilecek.
+# Proje ayarları — varsayılan alan: SAÜ Esentepe Kampüsü.
+# Başka alanlar bu dosyayı `extends: default.yaml` ile devralır (ör. configs/sakarya.yaml) ve yalnızca
+# farklı olan değerleri yazar. Seçim: betiklerde --config ya da UAVGEO_CONFIG ortam değişkeni.
 
 project:
   name: uav-geoloc
@@ -8,6 +10,7 @@ area:                         # Test alanı: SAÜ Esentepe Kampüsü
   name: sau_esentepe
   # Örnek/referans nokta: SAÜ Kültür ve Kongre Merkezi (yaklaşık).
   # 00_check_env (koordinat testi) ve 02_build_chunks (örnek chunk seçimi) kullanır.
+  center_name: Kongre Merkezi'ne
   center_lat: 40.7412
   center_lon: 30.3294
   crs_metric: "EPSG:32636"    # WGS 84 / UTM zone 36N (metre)
@@ -15,9 +18,10 @@ area:                         # Test alanı: SAÜ Esentepe Kampüsü
   # Kapsamlar (UTM 36N, metre): [xmin, xmax, ymin, ymax]
   # Ana harita (sau_esentepe.tif): 7168 x 7168 px, 0,45 m/px -> 3,23 x 3,23 km
   full_extent_utm: [273010, 276235.6, 4511734.4, 4514960]
-  # Geliştirme için kampüs kesiti (sau_esentepe_campus.tif): 4352 x 4352 px -> 1,96 x 1,96 km
+  # Referans haritanın kapsamı (sau_esentepe_campus.tif): 4352 x 4352 px -> 1,96 x 1,96 km
   # Not: Mevcut kampüs dosyası QGIS'ten ayrıca alındı; piksel ızgarası ana haritayla hizalı değil.
-  campus_extent_utm: [273750, 275708.4, 4512541.6, 4514500]
+  extent_utm: [273750, 275708.4, 4512541.6, 4514500]
+  gsd_m: 0.45                 # beklenen piksel boyutu (Esri World Imagery, zoom 18)
 
 paths:
   reference_full: data/reference/sau_esentepe.tif         # QGIS'ten alınan 3,2 x 3,2 km ana harita
@@ -25,6 +29,7 @@ paths:
   sequences_dir: data/sequences
   cache_dir: data/cache
   outputs_dir: outputs
+  es_projects_dir: data/es_projects   # gen_earth_studio_projects.py çıktıları
 
 device: auto                  # auto | cuda | cpu
 
@@ -39,9 +44,12 @@ sources:
     # Earth Studio irtifası deniz seviyesine göre. Yerden yükseklik (AGL) = irtifa - zemin.
     # Bu, gerçek drone'daki barometrik/lidar altimetrenin yerini tutar ("sensör" girdisi).
     # 215 m: 03_match_frames.py'nin homografi ölçeğinden tahmin edildi (es_01, medyan).
+    # Sekans klasöründeki meta.yaml'da `ground_elevation_m` varsa o kullanılır (büyük alanlarda zemin değişir).
     ground_elevation_m: 215
     # "Google Earth" atıf yazısı: bu kutudaki (oran: x0, y0, x1, y1) anahtar noktalar atılır
     attribution_box: [0.85, 0.88, 1.0, 1.0]
+    ground_dem: null            # DEM yolu (EPSG:4326 GeoTIFF); verilirse zemin kare başına DEM'den okunur
+    ground_dem_offset_m: 0
 
 # --- Aşama 5 (ön işleme: yön / kuzeye hizalama) ---
 heading:
@@ -73,6 +81,7 @@ telemetry_free:
   # (1080p kare)
   gsd_candidates_m: [0.03, 0.045, 0.07, 0.1, 0.15, 0.22]
   early_stop_inliers: 80      # bu kadar inlier'lı bir aday bulunursa tarama durur
+  scan_pairs: 60              # ölçek taramasında (tüm ölçek x açı) TOPLAM LightGlue çifti sayısı
   scan_every: 5               # ölçek taraması başarısızsa ancak bu kadar kare sonra tekrarlanır (pahalı)
   gsd_smoothing: 0.5          # yeni ölçek ölçümüyle (log uzayında) karışım: 0 = yalnız yeni ölçüm
   max_scale_jump: 1.25        # tahminden bu kattan fazla sapan tek ölçek ölçümü reddedilir
@@ -83,6 +92,7 @@ retrieval:
   method: dinov2              # dinov2 (global tanımlayıcı + top-K) | brute (tüm chunk'lara LightGlue)
   model: dinov2_vits14
   top_k: 10                   # LightGlue ile yeniden sıralanacak aday sayısı
+  track_early_stop: 80        # takipte tahmini konumdaki chunk bu kadar inlier verirse 8 komşu denenmez (null = hep dene)
   tracking: true              # konum bulununca sadece son chunk + 8 komşusunda ara
   max_lost: 3                 # art arda bu kadar zayıf kare -> global aramaya dön
 
