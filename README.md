@@ -110,9 +110,22 @@ Left: rectified camera frame. Right: the same area on the map.
 
 ### 5. Coarse search and tracking
 
-On the first frame, DINOv2 picks the 10 most similar chunks out of 256. These candidates are
-re-ranked with LightGlue. Once the position is known, only the last chunk and its 8 neighbours are
-searched. After 3 weak frames in a row the system falls back to global search.
+![Chunk search](docs/images/12_chunk_search.png)
+
+*Orange: candidates. Green: accepted chunk. Red cross: true position. Small picture: camera frame
+turned to north. Real frames: C frame 0, C frame 100 and R001 frame 0.*
+
+- **(a) Global search, campus.** The position is unknown, so DINOv2 ranks all 256 chunks and the
+  **top 10** are matched with LightGlue. The one with the most inliers wins. In this frame the correct
+  chunk is only 10th in the ranking, but it has 104 inliers and the other nine have at most 7.
+- **(b) Tracking.** Once the position is known, only the chunk nearest to the predicted position (0)
+  and its **8 neighbours** (1-8) are candidates. The lower number is the inlier count. If chunk 0
+  reaches 80 inliers, as it does here, the neighbours are skipped.
+- **(c) Global search, city.** The map has 7396 chunks, so the **top 20** are matched. The correct chunk
+  was in the top 20 for 80 % of the R001 frames but only 10 % of the M001 frames, so tracking and a
+  rough start position (`--init-latlon`) matter more here.
+
+A frame that fails in tracking is searched globally, and 3 failures in a row reset the tracking state.
 
 Without a compass (`--heading search`), global search tries 12 angles in 30° steps. While tracking,
 the heading comes from the previous homography.
