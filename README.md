@@ -3,8 +3,20 @@
 Visual localization for UAVs without GPS. Every frame from the drone camera is matched against a
 georeferenced satellite map, and the drone's latitude/longitude is recovered from the image alone.
 
-The test area is the Sakarya University Esentepe Campus (Türkiye). Test flights were generated with
-Google Earth Studio.
+The system was tested on two maps in Türkiye: the Sakarya University Esentepe Campus (2 x 2 km) and
+the city of Sakarya (10 x 10 km). Most test flights were rendered with Google Earth Studio. Public
+drone videos without telemetry were also tried.
+
+- **18 synthetic flights:** median error 1.4-10.0 m, below 5 m in 14 of them.
+- **Real video without telemetry:** a 430 m route over central Adapazarı was followed once the first
+  position was found. There is no ground truth, so its accuracy is unknown.
+- **Weak points:** low altitude over forest or fields, and strongly oblique cameras.
+
+**Paper (PDF):** [Visual Localization of UAVs Without GPS Using a Georeferenced Satellite Map](docs/paper/uav-geoloc-paper.pdf)
+
+**Contents:** [How it works](#how-it-works) · [Step by step](#step-by-step) · [Results](#results) ·
+[Installation](#installation) · [Usage](#usage) · [Test areas](#test-areas) ·
+[Limitations](#limitations) · [Paper](#paper)
 
 ![Live localization](docs/media/live_demo.gif)
 
@@ -115,12 +127,12 @@ maps the frame centre to a map pixel, which is converted to UTM and then to lati
 
 Between map matches, frame-to-frame motion is tracked with KLT optical flow. The EKF fuses both
 sources. Besides position, the filter also estimates heading, odometry scale and heading bias.
-This allows map matching on only every 5th frame, keeping accuracy while running about 3.5 times
+This allows map matching on only every 5th frame, keeping accuracy while running about 3.4 times
 faster.
 
 ## Results
 
-Each flight has 211 frames at 1920x1080. Measurements were taken on an RTX 3060 Laptop GPU.
+The table shows a selection; the paper lists all 18 flights. Measurements were taken on an RTX 3060 Laptop GPU.
 The error is the distance between the EKF output and the true position.
 
 | Sequence | Camera | Successful matches | Median error | 95th pct. error |
@@ -141,17 +153,54 @@ White line: true route. Blue line: EKF estimate. Green dots: accepted map matche
 rejected matches. In flight D, matching weakens as the camera approaches the horizon (80° tilt), and
 odometry carries the position through those parts.
 
-**Telemetry-free mode.** The system also runs on video alone, without reading altitude, heading or
+### Telemetry-free mode
+
+The system also runs on video alone, without reading altitude, heading or
 tilt. Scale is searched on the first match and heading is searched as well. video1 was tracked in
 this mode with a median error of 2.2 m:
 
 <img src="docs/images/09_traj_video1_notel.jpg" width="600" alt="video1 without telemetry">
 
-**Matcher comparison** (`exp_matcher_comparison.py`, 30 frames): SuperPoint + LightGlue reaches
+### Comparison with other methods
+
+`05_baselines.py` runs six other methods on the same frames and map. The table gives the share of all
+evaluated frames with an error below 10 m:
+
+| Method | B (campus) | C (campus) | R001 (city) |
+|---|---|---|---|
+| **Full system** | **100 %** | **100 %** | **100 %** |
+| Map matching only (no filter) | 94.3 % | 89.6 % | 82.8 % |
+| NCC template matching | 85.8 % | 63.2 % | 53.5 % |
+| ORB + RANSAC | 6.6 % | 16.0 % | 45.5 % |
+| Odometry only | 5.7 % | 6.6 % | 34.3 % |
+| Odometry + compass | 5.7 % | 6.6 % | 34.3 % |
+| SIFT + RANSAC | 0.0 % | 0.0 % | 3.0 % |
+| DINOv2 retrieval only | 1.9 % | 0.9 % | 2.0 % |
+
+![Cumulative error distributions](docs/images/11_baselines.png)
+
+### Real drone video
+
+This public video follows Çark Street in central Adapazarı. It has no telemetry, so scale, heading
+and position were all found from the images, on the 7396-chunk city map.
+
+<img src="docs/images/10_real_video_route.png" width="560" alt="Route estimated from the real drone video">
+
+- The camera looks obliquely ahead until about 70 s and then tilts to a near-nadir view. The first
+  match came at 73.3 s.
+- From there to the scene change at 118.7 s, 125 of 133 matching attempts were accepted (94 %).
+- Seven runs started at other times agree with this route to within 0.44 m in the median (maximum
+  21.5 m). This shows repeatability, not accuracy.
+- The time of the first match varies between runs. One run had found no position when it ended at 85 s.
+- Two strongly oblique videos gave 8 matches in 50 attempts and 0 in 16.
+
+### Matcher comparison
+
+In `exp_matcher_comparison.py` (30 frames), SuperPoint + LightGlue reaches
 30/30 success and a 1.7 m median error at 0°, at 56 ms per frame. Success drops quickly for heading
 errors above 45°, which is why frames are rotated to north before matching. Classic SIFT (ratio test)
-found no valid matches across the gap between Earth Studio and Esri imagery. Full table:
-`outputs/exp_matcher_comparison/summary.md`.
+found no valid matches across the gap between Earth Studio and Esri imagery. The
+script writes the full table to `outputs/exp_matcher_comparison/summary.md`.
 
 ## Installation
 
@@ -177,6 +226,7 @@ LightGlue is installed from GitHub.
 | `python scripts\01_prepare_reference.py --repack` | Rewrites the reference map as a tiled GeoTIFF |
 | `python scripts\02_build_chunks.py` | Builds the chunk database, GeoJSON and preview image |
 | `python scripts\gen_earth_studio_projects.py` | Generates Earth Studio flight projects (`.esp`) |
+| `python scripts\gen_earth_studio_projects.py --random 20 --seed 1` | Generates random flights instead (the same seed gives the same flights) |
 | `python scripts\03_match_frames.py` | Matches frames around the true position, without search (diagnostics) |
 | `python scripts\04_localize.py --seq C` | GPS-free localization |
 | `python scripts\exp_matcher_comparison.py` | Matcher and rotation comparison |
@@ -256,7 +306,7 @@ rendered flight the same way the campus value was found (`03_match_frames.py`, h
 uav-geoloc/
 ├─ configs/                default.yaml (campus, shared settings), sakarya.yaml
 ├─ data/                    reference map, flights, cache (not in git, see data/README.md)
-├─ docs/                    README images, demo video, diagram generator
+├─ docs/                    paper (PDF), README images, demo video, diagram generator
 ├─ outputs/                 run outputs (not in git)
 ├─ scripts/                 runnable steps
 ├─ src/uavgeo/
@@ -275,7 +325,17 @@ uav-geoloc/
 
 ## Limitations
 
-- The test data is synthetic. Earth Studio imagery comes from Google/Airbus, the reference map from
+- All accuracy figures come from synthetic data. Earth Studio imagery comes from Google/Airbus, the reference map from
   Esri. There are differences in date and season, but no real camera noise, blur or lighting changes.
 - Map matching weakens when the camera gets close to the horizon (above roughly 60° tilt).
-- Matching success drops in low-texture areas (forest, fields).
+- Matching success drops at low altitude over low-texture areas (forest, fields): below 210 m only 19 %
+  of such frames were matched.
+- The filter is overconfident: its 95 % confidence circle contained only 64 % of the errors.
+
+## Paper
+
+The method, all experiments and the limitations are described in the paper:
+[docs/paper/uav-geoloc-paper.pdf](docs/paper/uav-geoloc-paper.pdf)
+
+Hüseyin Göbekli, *Visual Localization of UAVs Without GPS Using a Georeferenced Satellite Map*,
+Sakarya University. Advisor: Assoc. Prof. Dr. İbrahim Delibaşoğlu.
